@@ -1,0 +1,194 @@
+"""Inputs of an L3-SI V1 run: unit spectra, unit metadata and formula candidates.
+
+- Spectra: every representative MS/MS of the unit's newest alignment (`AlignResult-*.mdmsp`), joined to its
+  representative candidate (`.mdcandidate.tsv`) for the evidence tier, as the msemblator export does.
+- Unit metadata: acquisition (DDA/DIA) and instrument, from the dev-set entry or the unit's run manifest.
+- Formula candidates, in priority order:
+  1. for LBM2 and VS21-strict spectra, the library hit's formula as the only candidate, used only when the hit's
+     reference adduct equals the spectrum's precursor type;
+  2. msemblator's raw MS-FINDER list (`work/formula/msfinder_output/Formula result-*.txt`), in file order, joined
+     by `name_map.tsv`; the same MS-FINDER build and parameter file as the K2 calibration.
+  A spectrum with neither has no formula candidates, and formula lists skip it with a reason.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..msemblator_export import latest_alignment_stem, representative_tiers
+from ..msemblator_driver import EXIT_FAILED_STEPS, EXIT_OK
+from ..parsers import read_msp, sha256_file
+from .formula import Vector, parse_formula
+
+LIBRARY_GATE_TIERS = ("LBM2", "VS21 strict")
+_CHUNK = re.compile(r"c\d{3,}$")
+
+
+@dataclass
+class UnitSpectrum:
+    alignment_id: int
+    mode: str                 # pos|neg|"" (unknown)
+    precursor_mz: float
+    precursor_type: str
+    peaks: list
+    tier: str
+    library_formula: Vector | None
+    library_adduct_ok: bool
+
+
+def ion_mode_token(text: str) -> str:
+    value = (text or "").strip().lower()
+    if value.startswith("pos") or value == "+":
+        return "pos"
+    if value.startswith("neg") or value == "-":
+        return "neg"
+    return ""
+
+
+def read_unit(output: Path) -> tuple[list[UnitSpectrum], dict]:
+    """Representative spectra of a unit and the counts explaining what was read."""
+    stem = latest_alignment_stem(output)
+    tiers = representative_tiers(output, stem)
+    counts = {"records": 0, "no_peak_id": 0, "isotope": 0, "no_peaks": 0}
+    spectra = []
+    for record in read_msp(output / f"{stem}.mdmsp"):
+        counts["records"] += 1
+        peak_id = record.comment_tokens.get("PEAKID")
+        if peak_id is None:
+            counts["no_peak_id"] += 1
+            continue
+        if record.comment_tokens.get("ISOTOPE", "M+0") != "M+0":
+            counts["isotope"] += 1
+            continue
+        peaks = [(mz, i) for mz, i in record.peaks if i > 0 and mz == mz and i == i and mz > 0]
+        if not peaks or not record.fields.get("PRECURSORMZ"):
+            counts["no_peaks"] += 1
+            continue
+        spot = int(peak_id)
+        tier, candidate = tiers.get(spot, ("unassigned", {}))
+        precursor_type = record.fields.get("PRECURSORTYPE", "").strip()
+        library_formula, adduct_ok = None, False
+        if tier in LIBRARY_GATE_TIERS:
+            library_formula = parse_formula(candidate.get("formula", ""))
+            adduct = (candidate.get("reference_adduct") or "").strip()
+            adduct_ok = bool(adduct) and adduct == precursor_type
+        spectra.append(UnitSpectrum(spot, ion_mode_token(record.fields.get("IONMODE", "")),
+                                    float(record.fields["PRECURSORMZ"]), precursor_type, peaks, tier,
+                                    library_formula, adduct_ok))
+    sources = {name: sha256_file(output / name) for name in (f"{stem}.mdmsp", f"{stem}.mdcandidate.tsv")}
+    return spectra, {"alignment_stem": stem, "counts": counts, "sources": sources}
+
+
+def unit_metadata(unit: dict) -> dict:
+    """Acquisition and instrument of a unit: the dev-set fields, else the unit's provenance run manifest."""
+    acquisition = None
+    if unit.get("dia") is not None:
+        acquisition = "DIA" if unit["dia"] else "DDA"
+    instrument = unit.get("instrument")
+    if acquisition is None or not instrument:
+        manifest = Path(unit["output_dir"]).parent / "provenance" / "run-manifest.json"
+        if manifest.exists():
+            project = json.loads(manifest.read_text(encoding="utf-8")).get("project", {})
+            settings = project.get("repository_metadata", {}).get("catalog_handoff", {}) \
+                .get("technical_settings", {})
+            acquisition = acquisition or (project.get("acquisition_mode") or settings.get("acquisition_mode"))
+            instrument = instrument or settings.get("instrument")
+    acquisition = (acquisition or "unknown").upper()
+    if acquisition not in ("DDA", "DIA"):
+        acquisition = "unknown"
+    return {"acquisition": acquisition, "instrument": instrument or ""}
+
+
+def _planned_inputs(run: Path) -> dict | None:
+    """chunk output folder (relative to the run) -> the input checksum the batch plan recorded for it; None without
+    a plan."""
+    plan = run / "plan.json"
+    if not plan.exists():
+        return None
+    data = json.loads(plan.read_text(encoding="utf-8"))
+    return {chunk["output_dir"].replace("\\", "/"): chunk.get("chunk_sha256") for chunk in data.get("chunks", [])}
+
+
+def _msfinder_formula_failed(failed_steps) -> bool:
+    """The driver records failed steps as "<step>:<tool>", the tool as MS-Emblator logs it (MS-FINDER or MSFinder)."""
+    for entry in failed_steps or []:
+        step, _, tool = str(entry).partition(":")
+        if step.strip().lower() == "formula" and tool.strip().lower().replace("-", "").replace(" ", "") == "msfinder":
+            return True
+    return False
+
+
+def _chunk_ok(chunk: Path, planned: dict | None, run: Path) -> tuple[bool, str]:
+    if planned is None:
+        return False, "no_plan"
+    record = chunk / "msemblator_run.json"
+    if not record.exists() or not (chunk / "name_map.tsv").exists():
+        return False, "missing_record_or_name_map"
+    data = json.loads(record.read_text(encoding="utf-8"))
+    if not data.get("name_map_ok", False):
+        return False, "name_map_not_ok"
+    relative = chunk.relative_to(run).as_posix()
+    if relative not in planned:
+        return False, "chunk_not_in_plan"
+    if not planned[relative] or data.get("input_sha256") != planned[relative]:
+        return False, "input_sha256_differs_from_plan"
+    if data.get("exit_code") not in (EXIT_OK, EXIT_FAILED_STEPS):
+        return False, "run_did_not_complete"
+    if _msfinder_formula_failed(data.get("failed_steps")):
+        return False, "msfinder_formula_failed"
+    return True, "ok"
+
+
+def read_msemblator_formulas(runs: list[Path], wanted_units: set[str] | None = None,
+                             max_candidates: int = 100) -> tuple[dict, dict]:
+    """{(unit_id, alignment_id): [neutral formula vectors or None, in MS-FINDER file order]} and a provenance record.
+
+    Every chunk folder `units/<unit>/<selection>/cNNN` of every run is read; `cNNN.failed-N` folders are skipped, and
+    so is every chunk of a run without a batch plan, a chunk whose input differs from the plan, a run that did not
+    complete (driver exit code other than 0 or 1) and a run whose MS-FINDER formula step failed. A spectrum that
+    appears in two chunks keeps its first list and is counted as a duplicate.
+    """
+    formulas: dict = {}
+    provenance = {"runs": [], "chunks_used": 0, "chunks_skipped": {}, "duplicates": 0}
+    for run in runs:
+        planned = _planned_inputs(run)
+        run_record = {"run": run.name, "chunks": 0, "plan": planned is not None}
+        for chunk in sorted(path for path in run.glob("units/*/*/c*") if _CHUNK.match(path.name)):
+            unit_key = chunk.parent.parent.name
+            if wanted_units is not None and unit_key not in wanted_units:
+                continue
+            ok, reason = _chunk_ok(chunk, planned, run)
+            if not ok:
+                provenance["chunks_skipped"][reason] = provenance["chunks_skipped"].get(reason, 0) + 1
+                continue
+            id_map = {}
+            with (chunk / "name_map.tsv").open(encoding="utf-8", newline="") as handle:
+                for row in csv.DictReader(handle, delimiter="\t"):
+                    id_map[row["msemblator_id"]] = (row["unit_id"], int(row["alignment_id"]))
+            lists: dict = {}
+            digest = hashlib.sha256()
+            for result in sorted((chunk / "work" / "formula" / "msfinder_output").glob("Formula result-*.txt")):
+                digest.update(result.read_bytes())
+                with result.open(encoding="utf-8-sig", errors="replace", newline="") as handle:
+                    for row in csv.DictReader(handle, delimiter="\t"):
+                        key = id_map.get((row.get("File name") or "").strip())
+                        if key is None:
+                            continue
+                        bucket = lists.setdefault(key, [])
+                        if len(bucket) < max_candidates:
+                            bucket.append(parse_formula(row.get("Formula", "")))
+            for key, values in lists.items():
+                if key in formulas:
+                    provenance["duplicates"] += 1
+                    continue
+                formulas[key] = values
+            run_record["chunks"] += 1
+            provenance["chunks_used"] += 1
+            run_record.setdefault("formula_results_sha256", []).append(digest.hexdigest())
+        provenance["runs"].append(run_record)
+    return formulas, provenance
