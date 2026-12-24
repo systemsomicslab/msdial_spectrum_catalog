@@ -33,7 +33,7 @@ from .formula import PROTON, ion_formula
 from .match import (FormulaContext, Spectrum, decoy_formula, decoy_mass, fire_formula, fire_mass, nominal_mass,
                     usable_formula_shifts, usable_mass_shifts)
 from .rules import RuleSet, load_rules
-from .sources import read_msemblator_formulas, read_unit, unit_metadata
+from .sources import input_stat, read_msemblator_formulas, read_unit, unit_metadata
 
 FIRE_COLUMNS = ("unit_key", "alignment_id", "list_id", "tag", "mode", "acquisition", "tier", "gate_source",
                 "n_candidates", "k", "fired", "rank", "rule_index", "matched", "decoys")
@@ -46,6 +46,32 @@ def _stratum(list_id: str, mode: str, acquisition: str) -> str:
     return f"{list_id}|{mode}|{acquisition}"
 
 
+def _write_unit_json(destination: Path, summary: dict) -> None:
+    """unit.json is written last and in one step: its presence says that the unit's fires.tsv is complete."""
+    partial = destination / "unit.json.part"
+    partial.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    partial.replace(destination / "unit.json")
+
+
+def split_done(rules_path: Path, units: list, out: Path) -> tuple[list, list]:
+    """(units to tag, units already tagged into this run directory). A unit is done when it was tagged without an
+    error, with the same rule file, from the same alignment files (names, sizes and modification times)."""
+    rules = load_rules(rules_path)
+    todo, done = [], []
+    for unit in units:
+        record = out / "units" / unit["unit_key"] / "unit.json"
+        finished = False
+        if record.exists():
+            summary = json.loads(record.read_text(encoding="utf-8"))
+            if summary.get("status") == "ok" and summary.get("rules_sha256") == rules.sha256:
+                try:
+                    finished = summary.get("input_stat") == input_stat(Path(unit["output_dir"]))
+                except OSError:
+                    finished = False
+        (done if finished else todo).append(unit)
+    return todo, done
+
+
 def tag_unit(rules: RuleSet, unit: dict, formulas: dict, out: Path) -> dict:
     """Pass 1 for one unit. Returns the unit summary that is also written to unit.json."""
     key = unit["unit_key"]
@@ -54,7 +80,7 @@ def tag_unit(rules: RuleSet, unit: dict, formulas: dict, out: Path) -> dict:
     meta = unit_metadata(unit)
     tclass = meta["instrument_class"]
     tolerance = rules.formula_tolerance[tclass]
-    for stale in ("fires.tsv", "tags.tsv"):
+    for stale in ("unit.json", "fires.tsv", "tags.tsv"):
         (destination / stale).unlink(missing_ok=True)
     summary = {"unit_key": key, "rules_version": rules.version, "rules_sha256": rules.sha256,
                "acquisition": meta["acquisition"], "instrument": meta["instrument"],
@@ -62,12 +88,13 @@ def tag_unit(rules: RuleSet, unit: dict, formulas: dict, out: Path) -> dict:
                "instrument_class_source": meta["instrument_class_source"],
                "status": "ok", "eligible": {}, "fired": {}, "skipped": {}}
     try:
+        stat = input_stat(Path(unit["output_dir"]))
         spectra, info = read_unit(Path(unit["output_dir"]))
-    except (FileNotFoundError, ValueError) as error:
+    except (OSError, ValueError, KeyError) as error:
         summary.update(status="unit_skipped", reason=f"{type(error).__name__}: {error}")
-        (destination / "unit.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        _write_unit_json(destination, summary)
         return summary
-    summary.update(info)
+    summary.update(info, input_stat=stat)
     shifts = {}
     for tag_list in rules.lists:
         usable = usable_formula_shifts(tag_list, rules.decoy_shifts) if tag_list.family == "formula" \
@@ -132,7 +159,7 @@ def tag_unit(rules: RuleSet, unit: dict, formulas: dict, out: Path) -> dict:
         writer.writeheader()
         writer.writerows(rows)
     summary["spectra"] = len(spectra)
-    (destination / "unit.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    _write_unit_json(destination, summary)
     return summary
 
 

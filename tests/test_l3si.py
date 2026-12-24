@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
+import io
 import json
 import tempfile
 import unittest
@@ -13,7 +15,7 @@ from msdial_spectrum_catalog.l3si.formula import (has_subformula, ion_formula, i
 from msdial_spectrum_catalog.l3si.match import (FormulaContext, Spectrum, decoy_mass, fire_formula, fire_mass,
                                                 nominal_mass, usable_formula_shifts, usable_mass_shifts)
 from msdial_spectrum_catalog.l3si.rules import RuleFileError, instrument_class, load_rules
-from msdial_spectrum_catalog.l3si.run import run_pass1, run_pass2
+from msdial_spectrum_catalog.l3si.run import run_pass1, run_pass2, split_done
 from msdial_spectrum_catalog.l3si.sources import unit_metadata
 
 ORBITRAP = (1.25, 5.0)
@@ -356,6 +358,35 @@ class RunTest(unittest.TestCase):
         summary = run_pass2(self.rules_path, self.out)
         self.assertEqual(summary["totals"]["tags_fired"], 0)
         self.assertEqual(summary["totals"]["units_skipped"], 1)
+
+    def test_done_units_are_left_out_until_their_files_or_rules_change(self):
+        units = [self.unit]
+        self.assertEqual(split_done(self.rules_path, units, self.out), (units, []))
+        run_pass1(self.rules_path, units, self.runs, self.out)
+        self.assertEqual(split_done(self.rules_path, units, self.out), ([], units))
+        other = rule_file(Path(self.temporary.name) / "other.json", min_fired=2)
+        self.assertEqual(split_done(other, units, self.out), (units, []))
+        msp = self.output / f"{STEM}.mdmsp"
+        msp.write_text(msp.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        self.assertEqual(split_done(self.rules_path, units, self.out), (units, []))
+        msp.unlink()
+        run_pass1(self.rules_path, units, self.runs, self.out)               # unit_skipped is tried again
+        self.assertEqual(split_done(self.rules_path, units, self.out), (units, []))
+
+    def test_the_command_takes_a_plain_unit_list_and_skips_done_units(self):
+        from msdial_spectrum_catalog.cli import main
+        listed = Path(self.temporary.name) / "units.json"
+        listed.write_text(json.dumps([{"unit_key": "u1", "workspace": str(self.output.parent)}]), encoding="utf-8")
+        command = ["l3si-tag", "--rules", str(self.rules_path), "--out", str(self.out), "--devset", str(listed),
+                   "--skip-done"]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as log:
+            self.assertEqual(main(command), 0)
+            first = (self.out / "units" / "u1" / "unit.json").stat().st_mtime_ns
+            self.assertEqual(main(command), 0)
+        self.assertIn("1 units already tagged, 0 to tag", log.getvalue())
+        self.assertEqual((self.out / "units" / "u1" / "unit.json").stat().st_mtime_ns, first)
+        record = json.loads((self.out / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual([call["units"] for call in record["invocations"]], [["u1"], []])
 
     def test_units_tagged_with_another_rule_file_are_refused(self):
         run_pass1(self.rules_path, [self.unit], self.runs, self.out)

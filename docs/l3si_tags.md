@@ -94,7 +94,7 @@ case is emitted. Fires that are not emitted are still written, with the reason:
 ```
 python -m msdial_spectrum_catalog.cli l3si-tag --rules <rules.json> --out <run dir> \
     (--devset <devset.json> | --units <unit_key>=<output dir> ...) \
-    [--msemblator-run <msemblator run dir> ...] [--workers N]
+    [--msemblator-run <msemblator run dir> ...] [--workers N] [--skip-done]
 python -m msdial_spectrum_catalog.cli l3si-finalize --rules <rules.json> --out <run dir>
 ```
 
@@ -102,6 +102,17 @@ python -m msdial_spectrum_catalog.cli l3si-finalize --rules <rules.json> --out <
 unit in it. Each call is appended to `run.json` and `msemblator_formulas.json`. A run directory holds one rule file:
 tagging or finalizing with another is refused. Re-tagging a unit replaces its outputs. `l3si-finalize` reruns pass 2
 alone. The run directory may not be under the analysis root.
+
+`--devset` also takes a plain JSON list of units with `unit_key` and `workspace`. With `--skip-done`, units already
+tagged into the run directory from the same alignment files and rule file are left out, so the same command with a
+longer list tags only the new units. A unit that could not be read is written as `unit_skipped` with its reason, and
+is tried again by the next call.
+
+`tools/ws8_l3si/check_known.py` counts, per list, how many fired tags are right on spectra with a strict reference
+match or an LBM2 lipid. It needs RDKit, writes counts only, and its output stays local.
+
+The formula lists were calibrated on small molecules. On lipids they can fire on chain losses and on inositol, so the
+check gives small molecules and lipids apart.
 
 | File | Holds |
 |---|---|

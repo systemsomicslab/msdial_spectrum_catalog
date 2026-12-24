@@ -51,6 +51,16 @@ def ion_mode_token(text: str) -> str:
     return ""
 
 
+def input_stat(output: Path) -> dict:
+    """Name, size and modification time of the files a unit is read from, to see later whether they changed."""
+    stem = latest_alignment_stem(output)
+    stat = {}
+    for name in (f"{stem}.mdmsp", f"{stem}.mdcandidate.tsv"):
+        info = (output / name).stat()
+        stat[name] = [info.st_size, info.st_mtime_ns]
+    return stat
+
+
 def read_unit(output: Path) -> tuple[list[UnitSpectrum], dict]:
     """Representative spectra of a unit and the counts explaining what was read."""
     stem = latest_alignment_stem(output)
