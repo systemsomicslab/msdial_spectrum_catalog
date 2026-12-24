@@ -70,7 +70,7 @@ def make_list_plan(units: list[dict], list_path: Path, run_dir: Path, run_id: st
         missing = wanted[unit_key] - {spectrum.alignment_id for spectrum, _ in spectra}
         if missing:
             raise SystemExit(f"{unit_key}: {len(missing)} listed spectra cannot be exported (no such spectrum, an "
-                             f"isotope, or too few peaks), for example {min(missing)}")
+                             f"isotope, or no peaks), for example {min(missing)}")
         unit_sources[unit_key] = {"alignment_stem": summary["alignment_stem"], "sources": summary["sources"]}
         for item in spectra:
             group = picks[unit_key, item[0].alignment_id]

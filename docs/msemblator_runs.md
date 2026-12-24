@@ -49,7 +49,8 @@ selection):
 **A chosen list.** With `--list <list.tsv>`, the plan exports only the listed spectra instead of whole units. The file
 has the columns `unit_key`, `alignment_id` and `group`. Each group is written in chunks across units, one ion mode per
 chunk (`<group>-<pos|neg>/list/cNNN`), in an order fixed by a hash of the spectrum's key. A chunk's plan entry names its
-units in `unit_keys`. A listed spectrum that cannot be exported stops the plan. Put spectra that are expected to make a
+units in `unit_keys`. A listed spectrum needs one peak only, so leave out the ones msemblator cannot use when you
+make the list. A listed spectrum that cannot be exported stops the plan. Put spectra that are expected to make a
 tool fail (precursor m/z 1500 or more, rare adducts) into a group of their own: msbuddy ends the whole chunk when one
 adduct group gets no candidate. The library identity of a strict reference match goes to the manifest only
 (`.local-vs21.tsv`), never to the MSP.

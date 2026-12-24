@@ -153,12 +153,13 @@ def select_spectra(output: Path, unit_id: str, selection: str = "unresolved",
                    alignment_ids: set[int] | None = None) -> tuple[list[tuple[ExportedSpectrum, list]], dict]:
     """Return the selected spectra with their peaks, and the counts that explain the selection.
 
-    With alignment_ids, exactly those spots are selected whatever their tier ("list" in place of the selection), and
-    the library identity is kept, for the manifest, where the tier is a strict reference match.
+    With alignment_ids, exactly those spots are selected whatever their tier ("list" in place of the selection) and
+    with as few as one peak, and the library identity is kept, for the manifest, where the tier is a strict reference match.
 
     With max_entropy, each selected spectrum's weakest ions are dropped until its spectral entropy is at
     most max_entropy. The cleanup never removes a spectrum: one that would keep fewer than MINIMUM_PEAKS
     positive ions is written raw. Its counts describe the spectra written, after the cap."""
+    minimum_peaks = MINIMUM_PEAKS if alignment_ids is None else 1
     if alignment_ids is not None:
         selection = "list"
     elif selection not in SELECTIONS:
@@ -181,7 +182,7 @@ def select_spectra(output: Path, unit_id: str, selection: str = "unresolved",
         if record.comment_tokens.get("ISOTOPE", "M+0") != "M+0":
             counts["isotope"] += 1
             continue
-        if len(record.peaks) < MINIMUM_PEAKS:
+        if len(record.peaks) < minimum_peaks:
             counts["too_few_peaks"] += 1
             continue
         spot = int(peak_id)
@@ -246,7 +247,7 @@ def select_spectra(output: Path, unit_id: str, selection: str = "unresolved",
         "unit_id": unit_id,
         "selection": selection,
         "selected_tiers": sorted(wanted),
-        "minimum_peaks": MINIMUM_PEAKS,
+        "minimum_peaks": minimum_peaks,
         "max_spectra": max_spectra,
         "peak_cleanup": cleanup,
         "alignment_stem": stem,

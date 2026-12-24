@@ -56,7 +56,8 @@ class ListRunTest(unittest.TestCase):
             output = self.root / key / "output"
             output.mkdir(parents=True)
             (output / f"{STEM}.mdmsp").write_text("".join(_record(n, mode) for n in range(5))
-                                                  + _record(5, mode, isotope="M+1"), encoding="utf-8")
+                                                  + _record(5, mode, isotope="M+1")
+                                                  + _record(6, mode, peaks="100.01000\t10\n"), encoding="utf-8")
             (output / "msp_annotator_settings.tsv").write_text(SETTINGS, encoding="utf-8")
             with (output / f"{STEM}.mdcandidate.tsv").open("w", encoding="utf-8", newline="") as handle:
                 writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
@@ -104,6 +105,9 @@ class ListRunTest(unittest.TestCase):
             spectra |= {line for line in text.splitlines() if line.startswith("NAME")}
             self.assertEqual(len({line for line in text.splitlines() if line.startswith("IONMODE")}), 1)
         self.assertEqual(spectra, {f"NAME: {unit}_{spot}" for unit, spot, _ in self.PICKS})
+
+    def test_a_listed_spectrum_needs_one_peak_only(self):
+        self.assertEqual(self._plan([("u1", 6, "a")])["totals"]["records_by_selection"], {"list": 1})
 
     def test_a_library_identity_goes_to_a_local_manifest_only(self):
         plan = self._plan(self.PICKS)
