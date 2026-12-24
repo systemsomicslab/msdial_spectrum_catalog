@@ -97,10 +97,12 @@ def _refuse_analysis_root(path: Path) -> None:
 # ---------------------------------------------------------------------------------------------- plan
 
 def load_units(devset: Path | None, pairs: list[str]) -> tuple[list[dict], dict]:
-    """Units to plan, from a dev-set file (C6) or from <unit_key>=<output dir> pairs."""
+    """Units to plan, from a dev-set file (C6), a plain list of units, or <unit_key>=<output dir> pairs."""
     units, sources = [], {}
     if devset is not None:
         data = json.loads(devset.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            data = {"units": data}
         sources["devset"] = {"file": devset.name, "sha256": sha256(devset),
                              "content_sha256": data.get("content_sha256")}
         for unit in data["units"]:
