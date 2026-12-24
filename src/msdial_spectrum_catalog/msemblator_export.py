@@ -149,19 +149,25 @@ def cleanup_rule(max_entropy: float | None) -> dict:
 
 def select_spectra(output: Path, unit_id: str, selection: str = "unresolved",
                    max_spectra: int | None = None,
-                   max_entropy: float | None = None) -> tuple[list[tuple[ExportedSpectrum, list]], dict]:
+                   max_entropy: float | None = None,
+                   alignment_ids: set[int] | None = None) -> tuple[list[tuple[ExportedSpectrum, list]], dict]:
     """Return the selected spectra with their peaks, and the counts that explain the selection.
+
+    With alignment_ids, exactly those spots are selected whatever their tier ("list" in place of the selection), and
+    the library identity is kept, for the manifest, where the tier is a strict reference match.
 
     With max_entropy, each selected spectrum's weakest ions are dropped until its spectral entropy is at
     most max_entropy. The cleanup never removes a spectrum: one that would keep fewer than MINIMUM_PEAKS
     positive ions is written raw. Its counts describe the spectra written, after the cap."""
-    if selection not in SELECTIONS:
+    if alignment_ids is not None:
+        selection = "list"
+    elif selection not in SELECTIONS:
         raise ValueError(f"selection is one of {sorted(SELECTIONS)}")
     if max_entropy is not None:
         max_entropy = check_max_entropy(max_entropy)
     stem = latest_alignment_stem(output)
     tiers = representative_tiers(output, stem)
-    wanted = SELECTIONS[selection]
+    wanted = SELECTIONS[selection] if alignment_ids is None else frozenset(TIERS)
     counts = {"records": 0, "no_peak_id": 0, "isotope": 0, "too_few_peaks": 0, "not_selected_tier": 0,
               "selected_before_cap": 0}
     by_tier = {tier: 0 for tier in TIERS}
@@ -181,7 +187,7 @@ def select_spectra(output: Path, unit_id: str, selection: str = "unresolved",
         spot = int(peak_id)
         tier, candidate = tiers.get(spot, ("unassigned", {}))
         by_tier[tier] += 1
-        if tier not in wanted:
+        if tier not in wanted or alignment_ids is not None and spot not in alignment_ids:
             counts["not_selected_tier"] += 1
             continue
         peaks = record.peaks
@@ -198,7 +204,7 @@ def select_spectra(output: Path, unit_id: str, selection: str = "unresolved",
                 removed_pct = round(100 * cleaned.largest_removed / cleaned.base_peak, 2)
         peaks_text = "\n".join(f"{mz:.5f}\t{intensity:.0f}" for mz, intensity in peaks)
         fields = record.fields
-        reference = candidate if selection == "benchmark" else {}
+        reference = candidate if tier in SELECTIONS["benchmark"] and selection in ("benchmark", "list") else {}
         chosen.append((ExportedSpectrum(
             name=_UNSAFE_NAME.sub("_", f"{unit_id}_{spot}"),
             unit_id=unit_id,

@@ -8,7 +8,8 @@
      reference adduct equals the spectrum's precursor type;
   2. msemblator's raw MS-FINDER list (`work/formula/msfinder_output/Formula result-*.txt`), in file order, joined
      by `name_map.tsv`; the same MS-FINDER build and parameter file as the K2 calibration.
-  A spectrum with neither has no formula candidates, and formula lists skip it with a reason.
+  3. the list of MS-FINDER run alone (`msfinder_batch`), in file order.
+  A spectrum with none has no formula candidates, and formula lists skip it with a reason.
 """
 
 from __future__ import annotations
@@ -146,13 +147,31 @@ def unit_metadata(unit: dict) -> dict:
 
 
 def _planned_inputs(run: Path) -> dict | None:
-    """chunk output folder (relative to the run) -> the input checksum the batch plan recorded for it; None without
-    a plan."""
+    """chunk output folder (relative to the run) -> the chunk's entry in the batch plan; None without a plan."""
     plan = run / "plan.json"
     if not plan.exists():
         return None
     data = json.loads(plan.read_text(encoding="utf-8"))
-    return {chunk["output_dir"].replace("\\", "/"): chunk.get("chunk_sha256") for chunk in data.get("chunks", [])}
+    return {chunk["output_dir"].replace("\\", "/"): chunk for chunk in data.get("chunks", [])}
+
+
+def _chunk_wanted(entry: dict | None, folder_unit: str, wanted_units: set[str] | None) -> bool:
+    """A chunk of a listed export names its units in the plan; any other chunk belongs to the unit of its folder."""
+    if wanted_units is None:
+        return True
+    return bool(wanted_units & set((entry or {}).get("unit_keys") or [folder_unit]))
+
+
+def _read_formula_result(path: Path, id_map: dict, lists: dict, max_candidates: int) -> None:
+    """Append the formulas of one `Formula result` table to {key: [vector or None, in file order]}."""
+    with path.open(encoding="utf-8-sig", errors="replace", newline="") as handle:
+        for row in csv.DictReader(handle, delimiter="\t"):
+            key = id_map.get((row.get("File name") or "").strip())
+            if key is None:
+                continue
+            bucket = lists.setdefault(key, [])
+            if len(bucket) < max_candidates:
+                bucket.append(parse_formula(row.get("Formula", "")))
 
 
 def _msfinder_formula_failed(failed_steps) -> bool:
@@ -176,7 +195,8 @@ def _chunk_ok(chunk: Path, planned: dict | None, run: Path) -> tuple[bool, str]:
     relative = chunk.relative_to(run).as_posix()
     if relative not in planned:
         return False, "chunk_not_in_plan"
-    if not planned[relative] or data.get("input_sha256") != planned[relative]:
+    expected = planned[relative].get("chunk_sha256")
+    if not expected or data.get("input_sha256") != expected:
         return False, "input_sha256_differs_from_plan"
     if data.get("exit_code") not in (EXIT_OK, EXIT_FAILED_STEPS):
         return False, "run_did_not_complete"
@@ -201,7 +221,7 @@ def read_msemblator_formulas(runs: list[Path], wanted_units: set[str] | None = N
         run_record = {"run": run.name, "chunks": 0, "plan": planned is not None}
         for chunk in sorted(path for path in run.glob("units/*/*/c*") if _CHUNK.match(path.name)):
             unit_key = chunk.parent.parent.name
-            if wanted_units is not None and unit_key not in wanted_units:
+            if not _chunk_wanted((planned or {}).get(chunk.relative_to(run).as_posix()), unit_key, wanted_units):
                 continue
             ok, reason = _chunk_ok(chunk, planned, run)
             if not ok:
@@ -215,15 +235,10 @@ def read_msemblator_formulas(runs: list[Path], wanted_units: set[str] | None = N
             digest = hashlib.sha256()
             for result in sorted((chunk / "work" / "formula" / "msfinder_output").glob("Formula result-*.txt")):
                 digest.update(result.read_bytes())
-                with result.open(encoding="utf-8-sig", errors="replace", newline="") as handle:
-                    for row in csv.DictReader(handle, delimiter="\t"):
-                        key = id_map.get((row.get("File name") or "").strip())
-                        if key is None:
-                            continue
-                        bucket = lists.setdefault(key, [])
-                        if len(bucket) < max_candidates:
-                            bucket.append(parse_formula(row.get("Formula", "")))
+                _read_formula_result(result, id_map, lists, max_candidates)
             for key, values in lists.items():
+                if wanted_units is not None and key[0] not in wanted_units:
+                    continue
                 if key in formulas:
                     provenance["duplicates"] += 1
                     continue
@@ -231,5 +246,62 @@ def read_msemblator_formulas(runs: list[Path], wanted_units: set[str] | None = N
             run_record["chunks"] += 1
             provenance["chunks_used"] += 1
             run_record.setdefault("formula_results_sha256", []).append(digest.hexdigest())
+        provenance["runs"].append(run_record)
+    return formulas, provenance
+
+
+def read_msfinder_formulas(runs: list[Path], wanted_units: set[str] | None = None,
+                           max_candidates: int = 100) -> tuple[dict, dict]:
+    """As read_msemblator_formulas, for runs of MS-FINDER alone (`msfinder_batch`).
+
+    A chunk is used only when its record says it is complete, its input is the planned one, its setup is the run's
+    setup and its table still has the recorded checksum; the others are counted by reason.
+    """
+    formulas: dict = {}
+    provenance = {"runs": [], "chunks_used": 0, "chunks_skipped": {}, "duplicates": 0}
+
+    def problem(run, chunk, record, setup):
+        if record is None:
+            return "not_run"
+        if not record.get("ok"):
+            return "failed"
+        if record.get("input_sha256") != chunk["chunk_sha256"]:
+            return "input_sha256_differs_from_plan"
+        if record.get("setup") != setup:
+            return "another_setup"
+        table = run / chunk["output_dir"] / record["formula_result"]
+        if not table.exists() or sha256_file(table) != record["formula_result_sha256"]:
+            return "table_missing_or_changed"
+        return None
+
+    for run in runs:
+        plan = json.loads((run / "plan.json").read_text(encoding="utf-8"))
+        setup = json.loads((run / "setup.json").read_text(encoding="utf-8"))
+        run_record = {"run": run.name, "setup": setup, "chunks": 0, "formula_results_sha256": []}
+        for chunk in plan["chunks"]:
+            if not _chunk_wanted(chunk, chunk["unit_key"], wanted_units):
+                continue
+            folder = run / chunk["output_dir"]
+            path = folder / "msfinder_run.json"
+            record = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+            reason = problem(run, chunk, record, setup)
+            if reason:
+                provenance["chunks_skipped"][reason] = provenance["chunks_skipped"].get(reason, 0) + 1
+                continue
+            with (run / chunk["manifest"]).open(encoding="utf-8", newline="") as handle:
+                id_map = {row["name"]: (row["unit_id"], int(row["alignment_id"]))
+                          for row in csv.DictReader(handle, delimiter="\t")}
+            lists: dict = {}
+            _read_formula_result(folder / record["formula_result"], id_map, lists, max_candidates)
+            for key, values in lists.items():
+                if wanted_units is not None and key[0] not in wanted_units:
+                    continue
+                if key in formulas:
+                    provenance["duplicates"] += 1
+                    continue
+                formulas[key] = values
+            run_record["chunks"] += 1
+            run_record["formula_results_sha256"].append(record["formula_result_sha256"])
+            provenance["chunks_used"] += 1
         provenance["runs"].append(run_record)
     return formulas, provenance

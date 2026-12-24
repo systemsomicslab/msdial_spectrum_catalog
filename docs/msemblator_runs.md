@@ -46,6 +46,14 @@ selection):
 - `chunks[]`: `chunk_id`, `unit_key`, `selection`, `chunk`, `chunk_sha256`, `records`, `manifest`,
   `output_dir`, `order`.
 
+**A chosen list.** With `--list <list.tsv>`, the plan exports only the listed spectra instead of whole units. The file
+has the columns `unit_key`, `alignment_id` and `group`. Each group is written in chunks across units, one ion mode per
+chunk (`<group>-<pos|neg>/list/cNNN`), in an order fixed by a hash of the spectrum's key. A chunk's plan entry names its
+units in `unit_keys`. A listed spectrum that cannot be exported stops the plan. Put spectra that are expected to make a
+tool fail (precursor m/z 1500 or more, rare adducts) into a group of their own: msbuddy ends the whole chunk when one
+adduct group gets no candidate. The library identity of a strict reference match goes to the manifest only
+(`.local-vs21.tsv`), never to the MSP.
+
 **Peak cleanup.** `--max-entropy <S>` (a finite positive number, for example 4.5) drops each selected
 spectrum's weakest positive ions until its spectral entropy is at most S. The entropy is defined as in Li et
 al., Nat. Methods 18, 1524-1531 (2021): intensities normalised to sum 1, natural logarithm. Without the option,
@@ -117,6 +125,7 @@ python -m msdial_spectrum_catalog.msemblator_batch run --plan <run>\plan.json --
   that look like web-service errors (`service_error_lines`), which may be incidental. Such a failure is
   not retried in the same invocation (a quota or an outage would fail again at once), and it feeds the
   `--stop-after` rule. `counts_as_attempt` in each event follows the same rule.
+- Memory: with `--min-free-gb <G>`, the runner waits before a chunk while less physical memory than G is free.
 - Stops: after `--stop-after` (3) consecutive chunks failing on login or the web service; when the driver
   refuses (exit 3); when `<run>\STOP` exists; after `--limit` chunks.
 - Exit codes: 0 when every chunk the runner reached is done; 5 when it went through but some chunks are

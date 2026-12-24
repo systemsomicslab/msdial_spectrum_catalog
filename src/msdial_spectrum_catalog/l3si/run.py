@@ -3,7 +3,9 @@
 Pass 1 writes, per unit, `units/<unit_key>/fires.tsv` (every spectrum where a list or one of its decoys fired) and
 `units/<unit_key>/unit.json` (eligible counts per stratum, skip counts, input checksums). Pass 2 pools the campaign:
 
-- a stratum is (list, ion mode, acquisition DDA|DIA|unknown);
+- a stratum is (list, ion mode, acquisition DDA|DIA|unknown, formula source). The source is `library` for the formula
+  of an identified spectrum, `predicted` for formulas of MS-FINDER, and `none` for lists without a formula gate.
+  Identified and unidentified spectra are different populations: the estimate for one says nothing about the other;
 - N = eligible spectra, T = spectra where the real list fired, D_s = spectra where the decoy with shift s fired;
 - fdr_decoy_ratio = median_s D_s / T (reported; inflated where true positives are common, because shifted items
   also land on genuine fragments of true positives);
@@ -33,7 +35,9 @@ from .formula import PROTON, ion_formula
 from .match import (FormulaContext, Spectrum, decoy_formula, decoy_mass, fire_formula, fire_mass, nominal_mass,
                     usable_formula_shifts, usable_mass_shifts)
 from .rules import RuleSet, load_rules
-from .sources import input_stat, read_msemblator_formulas, read_unit, unit_metadata
+from .sources import (input_stat, read_msemblator_formulas, read_msfinder_formulas, read_unit, unit_metadata)
+
+TAGGER_VERSION = 2   # 2: strata by formula source; a run directory holds units of one version
 
 FIRE_COLUMNS = ("unit_key", "alignment_id", "list_id", "tag", "mode", "acquisition", "tier", "gate_source",
                 "n_candidates", "k", "fired", "rank", "rule_index", "matched", "decoys")
@@ -42,8 +46,9 @@ TAG_COLUMNS = ("unit_key", "alignment_id", "tag", "list_id", "mode", "acquisitio
                "emitted", "reason")
 
 
-def _stratum(list_id: str, mode: str, acquisition: str) -> str:
-    return f"{list_id}|{mode}|{acquisition}"
+def _stratum(list_id: str, mode: str, acquisition: str, gate_source: str) -> str:
+    source = gate_source if gate_source in ("library", "none") else "predicted"
+    return f"{list_id}|{mode}|{acquisition}|{source}"
 
 
 def _write_unit_json(destination: Path, summary: dict) -> None:
@@ -63,7 +68,8 @@ def split_done(rules_path: Path, units: list, out: Path) -> tuple[list, list]:
         finished = False
         if record.exists():
             summary = json.loads(record.read_text(encoding="utf-8"))
-            if summary.get("status") == "ok" and summary.get("rules_sha256") == rules.sha256:
+            if summary.get("status") == "ok" and summary.get("rules_sha256") == rules.sha256 \
+                    and summary.get("tagger_version") == TAGGER_VERSION:
                 try:
                     finished = summary.get("input_stat") == input_stat(Path(unit["output_dir"]))
                 except OSError:
@@ -73,7 +79,8 @@ def split_done(rules_path: Path, units: list, out: Path) -> tuple[list, list]:
 
 
 def tag_unit(rules: RuleSet, unit: dict, formulas: dict, out: Path) -> dict:
-    """Pass 1 for one unit. Returns the unit summary that is also written to unit.json."""
+    """Pass 1 for one unit; formulas is {(unit_key, alignment_id): (source, [neutral formula vectors or None])}.
+    Returns the unit summary that is also written to unit.json."""
     key = unit["unit_key"]
     destination = out / "units" / key
     destination.mkdir(parents=True, exist_ok=True)
@@ -82,7 +89,7 @@ def tag_unit(rules: RuleSet, unit: dict, formulas: dict, out: Path) -> dict:
     tolerance = rules.formula_tolerance[tclass]
     for stale in ("unit.json", "fires.tsv", "tags.tsv"):
         (destination / stale).unlink(missing_ok=True)
-    summary = {"unit_key": key, "rules_version": rules.version, "rules_sha256": rules.sha256,
+    summary = {"unit_key": key, "tagger_version": TAGGER_VERSION, "rules_version": rules.version, "rules_sha256": rules.sha256,
                "acquisition": meta["acquisition"], "instrument": meta["instrument"],
                "header_models": meta["header_models"], "instrument_class": tclass,
                "instrument_class_source": meta["instrument_class_source"],
@@ -120,11 +127,11 @@ def tag_unit(rules: RuleSet, unit: dict, formulas: dict, out: Path) -> dict:
             if tag_list.family == "formula":
                 if item.mode != tag_list.mode or item.precursor_type not in tag_list.adducts:
                     continue
-                listed = formulas.get((key, item.alignment_id))
+                source, listed = formulas.get((key, item.alignment_id), ("", None))
                 if item.library_formula is not None and item.library_adduct_ok:
                     gate_source, neutral = "library", [item.library_formula]
                 elif listed and any(v is not None for v in listed):
-                    gate_source, neutral = "msemblator", listed
+                    gate_source, neutral = source, listed
                 else:
                     skip(f"no_formula:{tag_list.list_id}")
                     continue
@@ -142,7 +149,7 @@ def tag_unit(rules: RuleSet, unit: dict, formulas: dict, out: Path) -> dict:
                     continue
                 fire = fire_mass(tag_list, spectrum)
                 decoys = [decoy_mass(tag_list, spectrum, s) for s in shifts[tag_list.list_id]]
-            stratum = _stratum(tag_list.list_id, item.mode, meta["acquisition"])
+            stratum = _stratum(tag_list.list_id, item.mode, meta["acquisition"], gate_source)
             summary["eligible"][stratum] = summary["eligible"].get(stratum, 0) + 1
             if fire.fired:
                 summary["fired"][stratum] = summary["fired"].get(stratum, 0) + 1
@@ -168,15 +175,20 @@ def _tag_unit_job(args):
     return tag_unit(load_rules(rules_path), unit, formulas, out)
 
 
-def run_pass1(rules_path: Path, units: list, msemblator_runs: list, out: Path, workers: int = 1) -> list:
+def run_pass1(rules_path: Path, units: list, msemblator_runs: list, out: Path, workers: int = 1,
+              msfinder_runs: list = ()) -> list:
     rules = load_rules(rules_path)
     wanted = {unit["unit_key"] for unit in units}
-    formulas, provenance = read_msemblator_formulas(msemblator_runs, wanted)
     out.mkdir(parents=True, exist_ok=True)
-    record_path = out / "msemblator_formulas.json"   # one entry per tagging call, as in run.json
-    records = json.loads(record_path.read_text(encoding="utf-8")) if record_path.exists() else []
-    records.append({**provenance, "units": sorted(wanted), "spectra_with_formulas": len(formulas)})
-    record_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
+    formulas: dict = {}
+    for source, runs, read in (("msfinder", msfinder_runs, read_msfinder_formulas),
+                               ("msemblator", msemblator_runs, read_msemblator_formulas)):   # msemblator wins
+        found, provenance = read(list(runs), wanted)
+        formulas.update({key: (source, values) for key, values in found.items()})
+        record_path = out / f"{source}_formulas.json"   # one entry per tagging call, as in run.json
+        records = json.loads(record_path.read_text(encoding="utf-8")) if record_path.exists() else []
+        records.append({**provenance, "units": sorted(wanted), "spectra_with_formulas": len(found)})
+        record_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
     jobs = []
     for unit in units:
         mine = {k: v for k, v in formulas.items() if k[0] == unit["unit_key"]}
@@ -207,6 +219,9 @@ def run_pass2(rules_path: Path, out: Path) -> dict:
         if summary.get("rules_sha256") != rules.sha256:
             raise ValueError(f"unit {summary.get('unit_key')} was tagged with another rule file; re-tag it or use a "
                              "new run directory")
+        if summary.get("tagger_version") != TAGGER_VERSION:
+            raise ValueError(f"unit {summary.get('unit_key')} was tagged by another version of the tagger; re-tag it "
+                             "or use a new run directory")
         units.append(summary)
         if summary.get("status") != "ok":
             continue
@@ -221,7 +236,7 @@ def run_pass2(rules_path: Path, out: Path) -> dict:
                 fired_rows.append(row)
     real, decoy_all, decoy_nonfired = {}, {}, {}
     for row in fired_rows:
-        stratum = _stratum(row["list_id"], row["mode"], row["acquisition"])
+        stratum = _stratum(row["list_id"], row["mode"], row["acquisition"], row["gate_source"])
         fired = row["fired"] == "1"
         if fired:
             real[stratum] = real.get(stratum, 0) + 1
@@ -235,7 +250,7 @@ def run_pass2(rules_path: Path, out: Path) -> dict:
     strata = []
     decision = {}
     for stratum in sorted(eligible):
-        list_id, mode, acquisition = stratum.split("|")
+        list_id, mode, acquisition, formula_source = stratum.split("|")
         tag_list = by_id[list_id]
         n, t = eligible[stratum], real.get(stratum, 0)
         n_shifts = len(usable_formula_shifts(tag_list, rules.decoy_shifts) if tag_list.family == "formula"
@@ -264,7 +279,7 @@ def run_pass2(rules_path: Path, out: Path) -> dict:
             emitted, reason = True, "emitted"
         decision[stratum] = (emitted, reason, fdr_bg, fdr_ratio)
         strata.append({"list_id": list_id, "tag": tag_list.tag, "mode": mode, "acquisition": acquisition,
-                       "eligible": n, "fired": t, "fire_rate": round(t / n, 6) if n else None,
+                       "formula_source": formula_source, "eligible": n, "fired": t, "fire_rate": round(t / n, 6) if n else None,
                        "decoy_shifts": n_shifts,
                        "decoy_fired_median": _median([decoy_all.get(stratum, {}).get(s, 0)
                                                       for s in range(n_shifts)]),
@@ -281,7 +296,7 @@ def run_pass2(rules_path: Path, out: Path) -> dict:
     for row in fired_rows:
         if row["fired"] != "1":
             continue
-        stratum = _stratum(row["list_id"], row["mode"], row["acquisition"])
+        stratum = _stratum(row["list_id"], row["mode"], row["acquisition"], row["gate_source"])
         emitted, reason, fdr_bg, fdr_ratio = decision[stratum]
         tag_list = by_id[row["list_id"]]
         per_unit.setdefault(row["unit_key"], []).append({
@@ -311,7 +326,7 @@ def run_pass2(rules_path: Path, out: Path) -> dict:
 
 
 def write_run_record(out: Path, rules_path: Path, units: list, msemblator_runs: list, command: list,
-                     devset: Path | None = None) -> dict:
+                     devset: Path | None = None, msfinder_runs: list = ()) -> dict:
     """Append this invocation to run.json; a run directory pools every unit tagged into it, so each tagging call
     is kept."""
     rules = load_rules(rules_path)
@@ -326,6 +341,7 @@ def write_run_record(out: Path, rules_path: Path, units: list, msemblator_runs: 
         "rules": {"file": rules_path.name, "version": rules.version, "sha256": rules.sha256},
         "devset": None if devset is None else {"file": devset.name, "sha256": sha256_file(devset)},
         "msemblator_runs": [run.name for run in msemblator_runs],
+        "msfinder_runs": [run.name for run in msfinder_runs],
         "units": [unit["unit_key"] for unit in units],
         "command": command,
     }

@@ -320,6 +320,43 @@ def note_driver(path: Path, holder: dict, driver_pid: int) -> None:
 
 # ----------------------------------------------------------------------------------------------- run
 
+def free_memory_gb() -> float | None:
+    """Physical memory that is free now, in GiB; None where the platform does not say."""
+    if sys.platform != "win32":
+        try:
+            return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2 ** 30
+        except (AttributeError, OSError, ValueError):
+            return None
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+            (name, ctypes.c_uint64) for name in ("total", "available", "total_page", "available_page",
+                                                 "total_virtual", "available_virtual", "extended")]
+
+    state = Status()
+    state.length = ctypes.sizeof(state)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(state)):
+        return None
+    return state.available / 2 ** 30
+
+
+def wait_for_memory(minimum_gb: float, stop: Path, poll_seconds: float = 60.0) -> bool:
+    """Wait until at least minimum_gb is free. False when the STOP file appears meanwhile."""
+    told = False
+    while minimum_gb > 0:
+        free = free_memory_gb()
+        if free is None or free >= minimum_gb:
+            return True
+        if stop.exists():
+            return False
+        if not told:
+            print(f"{now()} waiting: {free:.0f} GB free, {minimum_gb:.0f} GB needed", flush=True)
+            told = True
+        time.sleep(poll_seconds)
+    return True
+
+
 def read_record(output: Path) -> dict | None:
     try:
         return json.loads((output / "msemblator_run.json").read_text(encoding="utf-8"))
@@ -468,7 +505,8 @@ def start_driver(command: list[str], environment: dict, cwd: Path) -> subprocess
 def run_batch(plan_path: Path, msemblator_root: Path, python: Path | None = None, driver: Path | None = None,
               lock_path: Path | None = None, limit: int | None = None, max_attempts: int = 2,
               stop_after: int = 3, chunk_timeout: float | None = 6 * 3600, hash_libraries: bool = True,
-              sirius_directory: Path | None = None, model_assets: str | None = None) -> int:
+              sirius_directory: Path | None = None, model_assets: str | None = None,
+              minimum_free_gb: float = 0.0) -> int:
     run_dir = plan_path.parent
     _refuse_analysis_root(run_dir)
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
@@ -506,6 +544,7 @@ def run_batch(plan_path: Path, msemblator_root: Path, python: Path | None = None
         "driver_priority": DRIVER_PRIORITY,
         "lock": "<root>/" + LOCK_NAME if lock_path == run_dir.parent / LOCK_NAME else "given with --lock",
         "max_attempts": max_attempts,
+        "minimum_free_gb": minimum_free_gb,
     }
     try:
         from .msemblator_driver import affinity_mask
@@ -549,6 +588,9 @@ def run_batch(plan_path: Path, msemblator_root: Path, python: Path | None = None
             if attempts >= max_attempts:
                 exhausted.append(chunk["chunk_id"])
                 continue
+            if not wait_for_memory(minimum_free_gb, run_dir / "STOP"):
+                outcome, stopped = "stopped: STOP file", True
+                break
             ran += 1
             while attempts < max_attempts:
                 set_aside(output)
@@ -820,6 +862,9 @@ def main(argv: list[str] | None = None) -> int:
     plan_parser.add_argument("--chunk-size-origin", default="given")
     plan_parser.add_argument("--selections", default=",".join(SELECTION_ORDER))
     plan_parser.add_argument("--max-spectra", type=int)
+    plan_parser.add_argument("--list", type=Path,
+                             help="TSV of unit_key, alignment_id, group: export these spectra only, each group in "
+                                  "chunks across units (instead of --selections)")
     plan_parser.add_argument("--max-entropy", type=_max_entropy_argument,
                              help="Drop each spectrum's weakest ions until its spectral entropy is at most this "
                                   "(for example 4.5); default: no cleanup")
@@ -836,6 +881,8 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--stop-after", type=int, default=3)
     run_parser.add_argument("--chunk-timeout", type=float, default=6 * 3600)
     run_parser.add_argument("--no-library-hash", action="store_true")
+    run_parser.add_argument("--min-free-gb", type=float, default=0.0,
+                            help="Wait before a chunk while less physical memory than this is free")
     run_parser.add_argument("--model-assets", help="key=value,... identifying the installed model/library asset "
                                                    "set (e.g. zenodo_record=...,file=...,md5=...)")
 
@@ -859,6 +906,14 @@ def main(argv: list[str] | None = None) -> int:
         units, sources = load_units(args.devset, args.units)
         run_dir = args.root / args.run_id
         run_dir.mkdir(parents=True, exist_ok=True)
+        if args.list:
+            if args.max_spectra is not None or args.max_entropy is not None:
+                plan_parser.error("--list exports the listed spectra as they are")
+            from .spectrum_list import make_list_plan
+            plan = make_list_plan(units, args.list, run_dir, args.run_id, args.chunk_size, args.chunk_size_origin,
+                                  sources)
+            print(json.dumps(plan["totals"], indent=2))
+            return 0
         plan = make_plan(units, run_dir, args.run_id, args.chunk_size, args.chunk_size_origin, selections,
                          args.max_spectra, sources, args.max_entropy)
         print(json.dumps(plan["totals"], indent=2))
@@ -870,7 +925,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_batch(args.plan, root, args.python, lock_path=args.lock, limit=args.limit,
                          max_attempts=args.max_attempts, stop_after=args.stop_after,
                          chunk_timeout=args.chunk_timeout, hash_libraries=not args.no_library_hash,
-                         sirius_directory=root / "external" / "sirius", model_assets=args.model_assets)
+                         sirius_directory=root / "external" / "sirius", model_assets=args.model_assets,
+                         minimum_free_gb=args.min_free_gb)
     if args.command == "backfill-rankers":
         print(json.dumps(backfill_rankers(args.plan, args.msemblator_root, args.expected_sha256), indent=2))
         return 0

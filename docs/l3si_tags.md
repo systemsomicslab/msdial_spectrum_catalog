@@ -40,7 +40,9 @@ file holds:
   - the driver finished, with exit code 0 or 1;
   - its MS-FINDER formula step did not fail.
   Skipped chunks are counted by reason in `msemblator_formulas.json`.
-- Spectra with neither are skipped by formula lists and counted as `no_formula:<list>`.
+- Spectra without such a list can take the list of MS-FINDER run alone (`gate_source=msfinder`), see
+  [Formulas from MS-FINDER alone](#formulas-from-ms-finder-alone). Where both exist, msemblator's is used.
+- Spectra with none of these are skipped by formula lists and counted as `no_formula:<list>`.
 
 ## Acquisition and instrument class
 
@@ -61,7 +63,9 @@ For every list, each decoy shifts every item of the list by the same odd integer
 - A shift is not used for a list when it would move one item to within twice the widest window of another item of
   the same list.
 
-Pass 2 pools every unit of the run and works per stratum, where a stratum is (list, ion mode, DDA/DIA). It counts:
+Pass 2 pools every unit of the run and works per stratum, where a stratum is (list, ion mode, DDA/DIA, formula source).
+The formula source is `library`, `predicted` (msemblator or MS-FINDER alone) or `none` (mass lists). Identified and
+unidentified spectra are different populations, so an estimate for one must not decide about the other. It counts:
 
 - N, the eligible spectra;
 - T, the real fires;
@@ -89,18 +93,42 @@ case is emitted. Fires that are not emitted are still written, with the reason:
 - `fdr_not_estimable`
 - `fdr_above_bar`
 
+## Formulas from MS-FINDER alone
+
+Most unidentified spectra need no formula: a formula list can fire only where a peak lies at one of its items.
+
+```
+python -m msdial_spectrum_catalog.cli l3si-select --rules <rules.json> --devset <units.json> --out <list.tsv> \
+    [--exclude-units <keys.txt>] [--max-mz 650] [--workers N]
+python -m msdial_spectrum_catalog.msfinder_batch plan --units <units.json> --list <list.tsv> --run <run dir>
+python -m msdial_spectrum_catalog.msfinder_batch run --run <run dir> --msfinder <folder> --param <method file>
+python -m msdial_spectrum_catalog.cli l3si-tag ... --msfinder-run <run dir>
+```
+
+- `l3si-select` lists the unidentified spectra where some formula within 10 ppm of the precursor could make a list or
+  one of its decoys fire. The bound is checked against the matcher in the tests. Leaving the other spectra out makes N
+  smaller and `fdr_background` larger, never smaller.
+- `msfinder_batch plan` writes the listed spectra in chunks, one ion mode per chunk, without any library identity.
+- `msfinder_batch run` runs the chunks one at a time and skips the done ones. A run is tied to one program, method file
+  and structure database by their sha256, because the database is part of the formula score. To compare two databases,
+  make two runs.
+- The console computes structures even with `StructureFinder=False`. `TryTopNMolecularFormulaSearch=0` leaves that step
+  empty and does not change the formulas.
+- The reader uses a chunk only when its record is complete, its input is the planned one, its setup is the run's, and
+  its result table is unchanged. Skipped chunks are counted by reason in `msfinder_formulas.json`.
+
 ## Running
 
 ```
 python -m msdial_spectrum_catalog.cli l3si-tag --rules <rules.json> --out <run dir> \
     (--devset <devset.json> | --units <unit_key>=<output dir> ...) \
-    [--msemblator-run <msemblator run dir> ...] [--workers N] [--skip-done]
+    [--msemblator-run <run dir> ...] [--msfinder-run <run dir> ...] [--workers N] [--skip-done]
 python -m msdial_spectrum_catalog.cli l3si-finalize --rules <rules.json> --out <run dir>
 ```
 
 `l3si-tag` runs both passes. Units can be tagged into one run directory over several calls, and pass 2 pools every
-unit in it. Each call is appended to `run.json` and `msemblator_formulas.json`. A run directory holds one rule file:
-tagging or finalizing with another is refused. Re-tagging a unit replaces its outputs. `l3si-finalize` reruns pass 2
+unit in it. Each call is appended to `run.json` and to the two formula records. A run directory holds one rule file and
+one tagger version: mixing them is refused. Re-tagging a unit replaces its outputs. `l3si-finalize` reruns pass 2
 alone. The run directory may not be under the analysis root.
 
 `--devset` also takes a plain JSON list of units with `unit_key` and `workspace`. With `--skip-done`, units already
@@ -117,7 +145,7 @@ check gives small molecules and lipids apart.
 | File | Holds |
 |---|---|
 | `run.json` | per tagging call: code commit, rule file sha256, dev-set sha256, msemblator runs, units, command |
-| `msemblator_formulas.json` | per tagging call: chunks used and skipped (with reasons), checksums of the formula results |
+| `msemblator_formulas.json`, `msfinder_formulas.json` | per tagging call: chunks used and skipped (with reasons), checksums of the formula results |
 | `units/<unit>/unit.json` | rule file sha256, eligible and fired counts per stratum, skips, tolerance class, decoy shifts, input checksums |
 | `units/<unit>/fires.tsv` | every spectrum where a list or one of its decoys fired, with the decoy bits |
 | `units/<unit>/tags.tsv` | real fires with the matched peaks, the stratum's FDR estimates, `emitted` and `reason` |
