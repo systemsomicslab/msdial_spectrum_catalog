@@ -5,9 +5,11 @@
     python -m msdial_spectrum_catalog.msfinder_batch run --run <dir> --msfinder <folder> --param <method file>
     python -m msdial_spectrum_catalog.msfinder_batch status --run <dir>
 
-One run has one setup: the program, the method file and the structure database (`Resources/*StructureDB*.esd`) are
-recorded by sha256 with the first chunk, and a later call with another setup is refused. The formula score includes a
-database score, so a run with another structure database is another run.
+One run has one setup: the program, the method file, the structure database and the formula database are recorded by
+sha256 with the first chunk, and a later call with another setup is refused. The formula score includes a database
+score, so a run with another database is another run. The method file names the databases with `StructureDbFileName` and
+`FormulaDbFileName`; without these keys the folder must hold one file of each kind. A console that knows the keys
+reports the files it read, and a chunk fails when they are not the recorded ones.
 
 A chunk is done when the console returned its success code, wrote one formula file per spectrum and a `Formula result`
 table. Done chunks are skipped, so the same command resumes a stopped run. A file named STOP in the run folder stops it
@@ -34,19 +36,54 @@ CONSOLE = "MsfinderConsoleApp.exe"
 CONSOLE_SUCCESS = 1   # `predict` ends with 1 when it finished; every other code is a failure
 RECORD = "msfinder_run.json"
 _NAME = re.compile(r"(?m)^NAME: (.+)$")
+# setup key: method file key, files in Resources, line in the console's own `Databases-<number>.txt`
+_DATABASES = {"structure_database": ("StructureDbFileName", "*StructureDB-*.esd", "Structure"),
+              "formula_database": ("FormulaDbFileName", "*FormulaDB-*.efd", "Formula")}
+
+
+def _setting(text: str, key: str) -> str:
+    found = re.findall(rf"(?im)^[ \t]*{key}=(.*)$", text)
+    return found[-1].strip() if found else ""
+
+
+def _database(resources: Path, pattern: str, key: str, text: str) -> Path:
+    files = sorted(path for path in resources.glob(pattern) if not path.stem.endswith("_bin"))
+    name = _setting(text, key).lower()
+    if name:
+        files = [path for path in files if name in (path.name.lower(), path.stem.lower())]
+    if len(files) != 1:
+        raise SystemExit(f"{resources.parent.name}/Resources holds {len(files)} files {pattern}"
+                         + (f" named {name}" if name else f"; name one with {key}"))
+    return files[0]
 
 
 def setup_of(msfinder: Path, param: Path) -> dict:
-    databases = sorted(path for path in (msfinder / "Resources").glob("*StructureDB*.esd")
-                       if not path.stem.endswith("_bin"))
-    if len(databases) != 1:
-        raise SystemExit(f"{msfinder.name}/Resources holds {len(databases)} structure databases; it must hold one")
     text = param.read_text(encoding="utf-8", errors="replace")
     for key, value in (("FormulaFinder", "true"), ("StructureFinder", "false")):
         if not re.search(rf"(?im)^{key}={value}\s*$", text):
             raise SystemExit(f"{param.name}: a formula run needs {key}={value.capitalize()}")
-    return {"console_sha256": sha256(msfinder / CONSOLE), "param_sha256": sha256(param),
-            "structure_database": databases[0].name, "structure_database_sha256": sha256(databases[0])}
+    setup = {"console_sha256": sha256(msfinder / CONSOLE), "param_sha256": sha256(param)}
+    for kind, (key, pattern, _) in _DATABASES.items():
+        path = _database(msfinder / "Resources", pattern, key, text)
+        setup |= {kind: path.name, f"{kind}_sha256": sha256(path)}
+    return setup
+
+
+def database_problem(tables: Path, param: Path, setup: dict) -> str | None:
+    """Compare what the console says it read with the setup; a console without that report cannot take a name."""
+    reports = sorted(tables.glob("Databases-*.txt"))
+    if not reports:
+        text = param.read_text(encoding="utf-8", errors="replace")
+        named = [key for key, _, _ in _DATABASES.values() if _setting(text, key)]
+        return f"the console does not know {named[0]}" if named else None
+    read = {}
+    for line in reports[-1].read_text(encoding="utf-8-sig").splitlines()[1:]:
+        kind, _, checksum = (line.split("\t") + ["", ""])[:3]
+        read[kind] = checksum.strip().lower()
+    for kind, (_, _, label) in _DATABASES.items():
+        if read.get(label) != setup[f"{kind}_sha256"]:
+            return f"the console did not read {setup[kind]}"
+    return None
 
 
 def write_single_spectra(chunk: Path, folder: Path) -> int:
@@ -102,6 +139,8 @@ def run_chunk(run_dir: Path, chunk: dict, command: list[str], param: Path, setup
         reason = f"{written} formula files for {records} spectra"
     if reason is None and len(results) != 1:
         reason = f"{len(results)} Formula result tables"
+    if reason is None:
+        reason = database_problem(tables, param, setup)
     record = {"chunk_id": chunk["chunk_id"], "input_sha256": chunk["chunk_sha256"], "ok": reason is None,
               "reason": reason, "exit_code": exit_code, "records": records, "formula_files": written,
               "setup": setup, "started_at": started, "finished_at": now(),
@@ -128,8 +167,8 @@ def run(run_dir: Path, msfinder: Path, param: Path, command: list[str] | None = 
         recorded = run_dir / "setup.json"
         if recorded.exists():
             if json.loads(recorded.read_text(encoding="utf-8")) != setup:
-                print("Refusing to start: the program, method file or structure database differs from the one this "
-                      "run was started with", file=sys.stderr)
+                print("Refusing to start: the program, the method file or a database differs from the one this run was "
+                      "started with", file=sys.stderr)
                 return EXIT_REFUSED
         else:
             write_json(recorded, setup)
@@ -181,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     plan_parser.add_argument("--chunk-size", type=int, default=1000)
     run_parser = commands.add_parser("run", help="Run every pending chunk, one at a time")
     run_parser.add_argument("--run", required=True, type=Path)
-    run_parser.add_argument("--msfinder", required=True, type=Path, help="Folder of the console; sets the database")
+    run_parser.add_argument("--msfinder", required=True, type=Path, help="Folder of the console and its databases")
     run_parser.add_argument("--param", required=True, type=Path)
     run_parser.add_argument("--limit", type=int)
     run_parser.add_argument("--chunk-timeout", type=float, default=6 * 3600)

@@ -109,9 +109,12 @@ python -m msdial_spectrum_catalog.cli l3si-tag ... --msfinder-run <run dir>
   one of its decoys fire. The bound is checked against the matcher in the tests. Leaving the other spectra out makes N
   smaller and `fdr_background` larger, never smaller.
 - `msfinder_batch plan` writes the listed spectra in chunks, one ion mode per chunk, without any library identity.
-- `msfinder_batch run` runs the chunks one at a time and skips the done ones. A run is tied to one program, method file
-  and structure database by their sha256, because the database is part of the formula score. To compare two databases,
-  make two runs.
+- `msfinder_batch run` runs the chunks one at a time and skips the done ones. A run is tied to one program, method file,
+  structure database and formula database by their sha256, because the databases are part of the formula score. To
+  compare two databases, make two runs.
+- The method file names the databases with `StructureDbFileName` and `FormulaDbFileName`. The console must report that
+  it read these files (`Databases-<number>.txt`), otherwise the chunk fails. Without the keys, the folder must hold one
+  file of each kind.
 - The console computes structures even with `StructureFinder=False`. `TryTopNMolecularFormulaSearch=0` leaves that step
   empty and does not change the formulas.
 - The reader uses a chunk only when its record is complete, its input is the planned one, its setup is the run's, and

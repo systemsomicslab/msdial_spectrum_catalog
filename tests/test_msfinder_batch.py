@@ -38,6 +38,9 @@ for index, path in enumerate(files):
     path.with_suffix(".fgt").write_text("x")
     rows += [f"{path}\\t{path.stem}\\t{path.stem}\\t{formula}\\t1" for formula in ("C6H12O6", "C7H16O5")]
 (out / "Formula result-1.txt").write_text("\\n".join(rows) + "\\n")
+report = Path(sys.argv[7]).with_name("databases.txt")
+if report.exists():
+    (out / "Databases-1.txt").write_text(report.read_text())
 sys.exit(-1 if mode == "fail" else 1)
 '''
 
@@ -71,6 +74,7 @@ class ListRunTest(unittest.TestCase):
         (self.msfinder / "Resources").mkdir(parents=True)
         (self.msfinder / "MsfinderConsoleApp.exe").write_text("console", encoding="utf-8")
         (self.msfinder / "Resources" / "MsfinderStructureDB-VS15.esd").write_text("db", encoding="utf-8")
+        (self.msfinder / "Resources" / "MsfinderFormulaDB-VS13.efd").write_text("formulas", encoding="utf-8")
         self.param = self.root / "param.txt"
         self.param.write_text("FormulaFinder=True\nStructureFinder=False\n", encoding="utf-8")
         console = self.root / "console.py"
@@ -132,6 +136,33 @@ class ListRunTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_list(self.list)
 
+    def test_the_method_file_chooses_the_databases_and_the_console_must_have_read_them(self):
+        self._plan(self.PICKS)
+        resources = self.msfinder / "Resources"
+        new = resources / "MsfinderStructureDB-VS16.esd"
+        new.write_text("db16", encoding="utf-8")
+        with self.assertRaises(SystemExit):   # two structure databases and none is named
+            self._run()
+        text = self.param.read_text(encoding="utf-8")
+        self.param.write_text(text + "StructureDbFileName=MsfinderStructureDB-VS99\n", encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            self._run()
+        self.param.write_text(text + "#FormulaDbFileName=other\nStructureDbFileName=MsfinderStructureDB-VS16\n",
+                              encoding="utf-8")
+        code, log = self._run(limit=1)
+        self.assertIn("does not know StructureDbFileName", log)
+        checksums = {path.name: msfinder_batch.sha256(path) for path in resources.iterdir()}
+        report = "Database\tFile\tSHA-256\nStructure\tx\t{}\nFormula\tx\t{}\n"
+        formula = checksums["MsfinderFormulaDB-VS13.efd"]
+        for structure in (checksums["MsfinderStructureDB-VS15.esd"], "not read"):
+            (self.root / "databases.txt").write_text(report.format(structure, formula), encoding="utf-8")
+            self.assertIn("did not read MsfinderStructureDB-VS16.esd", self._run(limit=1)[1])
+        (self.root / "databases.txt").write_text(report.format(checksums[new.name], formula), encoding="utf-8")
+        self.assertEqual(self._run()[0], 0)
+        setup = json.loads((self.run_dir / "setup.json").read_text(encoding="utf-8"))
+        self.assertEqual((setup["structure_database"], setup["formula_database"]),
+                         (new.name, "MsfinderFormulaDB-VS13.efd"))
+
     def test_run_read_and_resume(self):
         plan = self._plan(self.PICKS)
         self.assertEqual(self._run(limit=2)[0], msemblator_batch.EXIT_STOPPED)
@@ -169,7 +200,7 @@ class ListRunTest(unittest.TestCase):
             self.msfinder / "Resources" / "MsfinderStructureDB-VS16.esd")
         code, log = self._run()
         self.assertEqual(code, msfinder_batch.EXIT_REFUSED)
-        self.assertIn("structure database differs", log)
+        self.assertIn("or a database differs", log)
 
     def test_a_changed_table_is_not_read(self):
         self._plan(self.PICKS)
