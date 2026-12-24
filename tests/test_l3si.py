@@ -14,6 +14,7 @@ from msdial_spectrum_catalog.l3si.match import (FormulaContext, Spectrum, decoy_
                                                 nominal_mass, usable_formula_shifts, usable_mass_shifts)
 from msdial_spectrum_catalog.l3si.rules import RuleFileError, instrument_class, load_rules
 from msdial_spectrum_catalog.l3si.run import run_pass1, run_pass2
+from msdial_spectrum_catalog.l3si.sources import unit_metadata
 
 ORBITRAP = (1.25, 5.0)
 QTOF = (3.25, 14.0)
@@ -79,7 +80,63 @@ class FormulaTest(unittest.TestCase):
         self.assertEqual(instrument_class("LC, Nexera X2; MS, Q Exactive HF (Thermo Fisher Scientific Inc.)"),
                          "Orbitrap/FT")
         self.assertEqual(instrument_class("LC-ESI-ITFT"), "Orbitrap/FT")
+        self.assertEqual(instrument_class("Waters Xevo-G2-XS"), "QTOF-type")
+        self.assertEqual(instrument_class("Waters Xevo TQ-S"), "other")
         self.assertEqual(instrument_class(""), "other")
+
+
+class UnitMetadataTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.unit = {"unit_key": "u", "output_dir": str(Path(self.temporary.name) / "output")}
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def _meta(self, ran="DDA", declared_mode="DDA", instrument="", models=(), **unit):
+        provenance = Path(self.temporary.name) / "provenance"
+        provenance.mkdir(exist_ok=True)
+        manifest = {"project": {"acquisition_mode": ran, "repository_metadata": {"catalog_handoff": {
+                        "technical_settings": {"acquisition_mode": declared_mode, "instrument": instrument}}}},
+                    "raw_metadata_preflight": {"summary": {"per_file": [{"instrument_model": m} for m in models]}}}
+        (provenance / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return unit_metadata({**self.unit, **unit})
+
+    def test_swath_and_aif_runs_are_dia(self):
+        self.assertEqual(self._meta("SWATH", "DIA")["acquisition"], "DIA")
+        self.assertEqual(self._meta("AIF", "AIF")["acquisition"], "DIA")
+        self.assertEqual(self._meta("SWATH", "DDA")["acquisition"], "DIA")   # the mode it ran with decides
+        self.assertEqual(self._meta("DDA", "DIA")["acquisition"], "DDA")
+        self.assertEqual(self._meta("", "SWATH")["acquisition"], "DIA")
+        self.assertEqual(self._meta("", "Unknown")["acquisition"], "unknown")
+        self.assertEqual(self._meta("SWATH", dia=False)["acquisition"], "DDA")   # a dev-set field stays first
+
+    def test_the_raw_header_names_the_instrument_when_the_repository_names_the_lc(self):
+        meta = self._meta(instrument="Agilent 1100 HPLC (Agilent Technologies)", models=["LTQ FT", "LTQ FT"])
+        self.assertEqual((meta["instrument_class"], meta["instrument_class_source"]), ("Orbitrap/FT", "raw_header"))
+        self.assertEqual(meta["header_models"], ["LTQ FT"])
+        meta = self._meta(instrument="Waters Acquity UPLC", models=["XEVO-QTOFMS"])
+        self.assertEqual(meta["instrument_class"], "QTOF-type")
+
+    def test_the_raw_header_wins_over_another_declared_instrument(self):
+        meta = self._meta(instrument="Agilent 6545 QTOF", models=["Q Exactive"])
+        self.assertEqual(meta["instrument_class"], "Orbitrap/FT")
+        self.assertEqual(meta["instrument"], "Agilent 6545 QTOF")
+        self.assertEqual(meta["instrument_class_source"], "raw_header")
+
+    def test_headers_without_a_model_leave_the_declared_instrument(self):
+        for models in ((), ("",), ("Agilent instrument model",)):
+            meta = self._meta(instrument="Agilent 6546 QTOF", models=models)
+            self.assertEqual((meta["instrument_class"], meta["instrument_class_source"]), ("QTOF-type", "declared"))
+
+    def test_headers_of_two_classes_give_other(self):
+        meta = self._meta(instrument="Q Exactive", models=["Q Exactive", "TripleTOF 6600"])
+        self.assertEqual((meta["instrument_class"], meta["instrument_class_source"]), ("other", "headers_differ"))
+
+    def test_a_unit_without_a_manifest_uses_its_own_fields(self):
+        meta = unit_metadata({**self.unit, "dia": True, "instrument": "ZenoTOF 7600"})
+        self.assertEqual((meta["acquisition"], meta["instrument_class"]), ("DIA", "QTOF-type"))
+        self.assertEqual(unit_metadata(self.unit)["acquisition"], "unknown")
 
 
 class FormulaListTest(unittest.TestCase):

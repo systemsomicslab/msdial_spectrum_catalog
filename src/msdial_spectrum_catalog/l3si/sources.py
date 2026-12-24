@@ -2,7 +2,7 @@
 
 - Spectra: every representative MS/MS of the unit's newest alignment (`AlignResult-*.mdmsp`), joined to its
   representative candidate (`.mdcandidate.tsv`) for the evidence tier, as the msemblator export does.
-- Unit metadata: acquisition (DDA/DIA) and instrument, from the dev-set entry or the unit's run manifest.
+- Unit metadata: acquisition (DDA/DIA) and instrument class, from the dev-set entry and the unit's run manifest.
 - Formula candidates, in priority order:
   1. for LBM2 and VS21-strict spectra, the library hit's formula as the only candidate, used only when the hit's
      reference adduct equals the spectrum's precursor type;
@@ -24,6 +24,7 @@ from ..msemblator_export import latest_alignment_stem, representative_tiers
 from ..msemblator_driver import EXIT_FAILED_STEPS, EXIT_OK
 from ..parsers import read_msp, sha256_file
 from .formula import Vector, parse_formula
+from .rules import instrument_class
 
 LIBRARY_GATE_TIERS = ("LBM2", "VS21 strict")
 _CHUNK = re.compile(r"c\d{3,}$")
@@ -84,24 +85,54 @@ def read_unit(output: Path) -> tuple[list[UnitSpectrum], dict]:
     return spectra, {"alignment_stem": stem, "counts": counts, "sources": sources}
 
 
+# MS-DIAL's acquisition types of an analysis input; SWATH and AIF are both data-independent
+_ACQUISITION = {"DDA": "DDA", "DIA": "DIA", "SWATH": "DIA", "AIF": "DIA"}
+
+
+def _acquisition(*values) -> str:
+    """The first value that names a known acquisition type, as DDA or DIA; "unknown" when none does."""
+    for value in values:
+        known = _ACQUISITION.get(str(value or "").strip().upper())
+        if known:
+            return known
+    return "unknown"
+
+
+def _header_models(manifest: dict) -> list[str]:
+    """Mass-spectrometer models the raw metadata preflight read from the file headers. Some readers give no model or
+    only a generic text ("Agilent instrument model"), which names no tolerance class."""
+    summary = (manifest.get("raw_metadata_preflight") or {}).get("summary") or {}
+    return sorted({(item.get("instrument_model") or "").strip() for item in summary.get("per_file") or []} - {""})
+
+
 def unit_metadata(unit: dict) -> dict:
-    """Acquisition and instrument of a unit: the dev-set fields, else the unit's provenance run manifest."""
-    acquisition = None
+    """Acquisition, instrument and tolerance class of a unit.
+
+    Acquisition is the dev-set field, else the mode MS-DIAL ran the unit with (the manifest's project), else the
+    declared one. The instrument class comes from the raw file headers when they name a model: a repository's
+    declared instrument can be the LC system, or another instrument of the same study. Otherwise it comes from the
+    declared text. Headers that name two classes give "other", the class without an instrument assumption.
+    """
+    manifest, project = {}, {}
+    path = Path(unit["output_dir"]).parent / "provenance" / "run-manifest.json"
+    if path.exists():
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        project = manifest.get("project") or {}
+    settings = ((project.get("repository_metadata") or {}).get("catalog_handoff") or {}) \
+        .get("technical_settings") or {}
     if unit.get("dia") is not None:
         acquisition = "DIA" if unit["dia"] else "DDA"
-    instrument = unit.get("instrument")
-    if acquisition is None or not instrument:
-        manifest = Path(unit["output_dir"]).parent / "provenance" / "run-manifest.json"
-        if manifest.exists():
-            project = json.loads(manifest.read_text(encoding="utf-8")).get("project", {})
-            settings = project.get("repository_metadata", {}).get("catalog_handoff", {}) \
-                .get("technical_settings", {})
-            acquisition = acquisition or (project.get("acquisition_mode") or settings.get("acquisition_mode"))
-            instrument = instrument or settings.get("instrument")
-    acquisition = (acquisition or "unknown").upper()
-    if acquisition not in ("DDA", "DIA"):
-        acquisition = "unknown"
-    return {"acquisition": acquisition, "instrument": instrument or ""}
+    else:
+        acquisition = _acquisition(project.get("acquisition_mode"), settings.get("acquisition_mode"))
+    declared = unit.get("instrument") or settings.get("instrument") or ""
+    models = _header_models(manifest)
+    classes = {instrument_class(model) for model in models} - {"other"}
+    if classes:
+        tolerance_class, source = (classes.pop(), "raw_header") if len(classes) == 1 else ("other", "headers_differ")
+    else:
+        tolerance_class, source = instrument_class(declared), "declared"
+    return {"acquisition": acquisition, "instrument": declared, "header_models": models,
+            "instrument_class": tolerance_class, "instrument_class_source": source}
 
 
 def _planned_inputs(run: Path) -> dict | None:

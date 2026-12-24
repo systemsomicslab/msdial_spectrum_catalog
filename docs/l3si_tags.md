@@ -42,6 +42,14 @@ file holds:
   Skipped chunks are counted by reason in `msemblator_formulas.json`.
 - Spectra with neither are skipped by formula lists and counted as `no_formula:<list>`.
 
+## Acquisition and instrument class
+
+- Acquisition is the mode MS-DIAL ran the unit with, from the run manifest. SWATH and AIF count as DIA.
+- The instrument class sets the formula tolerance. It comes from the raw file headers when they name a mass
+  spectrometer, because a repository's declared instrument is sometimes the LC system or another instrument of the
+  same study. Otherwise the declared text decides. `unit.json` keeps both and `instrument_class_source`.
+- Headers that name two classes give `other`.
+
 ## Decoys and the emission decision
 
 For every list, each decoy shifts every item of the list by the same odd integer mass (±3 to ±11 Da).

@@ -32,7 +32,7 @@ from ..parsers import sha256_file
 from .formula import PROTON, ion_formula
 from .match import (FormulaContext, Spectrum, decoy_formula, decoy_mass, fire_formula, fire_mass, nominal_mass,
                     usable_formula_shifts, usable_mass_shifts)
-from .rules import RuleSet, instrument_class, load_rules
+from .rules import RuleSet, load_rules
 from .sources import read_msemblator_formulas, read_unit, unit_metadata
 
 FIRE_COLUMNS = ("unit_key", "alignment_id", "list_id", "tag", "mode", "acquisition", "tier", "gate_source",
@@ -52,12 +52,14 @@ def tag_unit(rules: RuleSet, unit: dict, formulas: dict, out: Path) -> dict:
     destination = out / "units" / key
     destination.mkdir(parents=True, exist_ok=True)
     meta = unit_metadata(unit)
-    tclass = instrument_class(meta["instrument"])
+    tclass = meta["instrument_class"]
     tolerance = rules.formula_tolerance[tclass]
     for stale in ("fires.tsv", "tags.tsv"):
         (destination / stale).unlink(missing_ok=True)
     summary = {"unit_key": key, "rules_version": rules.version, "rules_sha256": rules.sha256,
-               "acquisition": meta["acquisition"], "instrument_class": tclass,
+               "acquisition": meta["acquisition"], "instrument": meta["instrument"],
+               "header_models": meta["header_models"], "instrument_class": tclass,
+               "instrument_class_source": meta["instrument_class_source"],
                "status": "ok", "eligible": {}, "fired": {}, "skipped": {}}
     try:
         spectra, info = read_unit(Path(unit["output_dir"]))

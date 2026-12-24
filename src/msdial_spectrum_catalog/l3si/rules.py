@@ -152,7 +152,7 @@ def load_rules(path: Path) -> RuleSet:
 
 
 _QTOF_NAMES = ("LCMS-9030", "LCMS-9050", "LCMS 9030", "LCMS 9050", "6545", "6546", "6550", "6530", "6540",
-               "XEVO G2", "XEVO G3", "SYNAPT", "IMPACT", "MAXIS", "COMPACT", "TRIPLETOF", "X500")
+               "XEVO G2", "XEVO G3", "XEVO-G2", "XEVO-G3", "SYNAPT", "IMPACT", "MAXIS", "COMPACT", "TRIPLETOF", "X500")
 _ORBITRAP_NAMES = ("ORBITRAP", "FT", "Q EXACTIVE", "Q-EXACTIVE", "QEXACTIVE", "EXPLORIS", "ASTRAL", "SOLARIX")
 
 
