@@ -58,7 +58,7 @@ def _write_unit_json(destination: Path, summary: dict) -> None:
     partial.replace(destination / "unit.json")
 
 
-def split_done(rules_path: Path, units: list, out: Path) -> tuple[list, list]:
+def split_done(rules_path: Path, units: list, out: Path, version: int = TAGGER_VERSION) -> tuple[list, list]:
     """(units to tag, units already tagged into this run directory). A unit is done when it was tagged without an
     error, with the same rule file, from the same alignment files (names, sizes and modification times)."""
     rules = load_rules(rules_path)
@@ -69,7 +69,7 @@ def split_done(rules_path: Path, units: list, out: Path) -> tuple[list, list]:
         if record.exists():
             summary = json.loads(record.read_text(encoding="utf-8"))
             if summary.get("status") == "ok" and summary.get("rules_sha256") == rules.sha256 \
-                    and summary.get("tagger_version") == TAGGER_VERSION:
+                    and summary.get("tagger_version") == version:
                 try:
                     finished = summary.get("input_stat") == input_stat(Path(unit["output_dir"]))
                 except OSError:
@@ -177,7 +177,23 @@ def _tag_unit_job(args):
 
 def run_pass1(rules_path: Path, units: list, msemblator_runs: list, out: Path, workers: int = 1,
               msfinder_runs: list = ()) -> list:
-    rules = load_rules(rules_path)
+    if any(item.layer == "signal" for item in load_rules(rules_path).lists):
+        raise ValueError("this is a V2 rule file; use l3si-annotate")
+    formulas = gather_formulas(units, msemblator_runs, msfinder_runs, out)
+    jobs = []
+    for unit in units:
+        mine = {k: v for k, v in formulas.items() if k[0] == unit["unit_key"]}
+        jobs.append((rules_path, unit, mine, out))
+    if workers <= 1:
+        results = [_tag_unit_job(job) for job in jobs]
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_tag_unit_job, jobs))
+    return results
+
+
+def gather_formulas(units: list, msemblator_runs: list, msfinder_runs: list, out: Path) -> dict:
+    """{(unit_key, alignment_id): (source, formulas)} of the given runs; what was read is recorded in out."""
     wanted = {unit["unit_key"] for unit in units}
     out.mkdir(parents=True, exist_ok=True)
     formulas: dict = {}
@@ -189,16 +205,7 @@ def run_pass1(rules_path: Path, units: list, msemblator_runs: list, out: Path, w
         records = json.loads(record_path.read_text(encoding="utf-8")) if record_path.exists() else []
         records.append({**provenance, "units": sorted(wanted), "spectra_with_formulas": len(found)})
         record_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
-    jobs = []
-    for unit in units:
-        mine = {k: v for k, v in formulas.items() if k[0] == unit["unit_key"]}
-        jobs.append((rules_path, unit, mine, out))
-    if workers <= 1:
-        results = [_tag_unit_job(job) for job in jobs]
-    else:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(_tag_unit_job, jobs))
-    return results
+    return formulas
 
 
 def _median(values):
@@ -334,7 +341,7 @@ def run_pass2(rules_path: Path, out: Path) -> dict:
 
 
 def write_run_record(out: Path, rules_path: Path, units: list, msemblator_runs: list, command: list,
-                     devset: Path | None = None, msfinder_runs: list = ()) -> dict:
+                     devset: Path | None = None, msfinder_runs: list = (), tool: str = "l3si-v1") -> dict:
     """Append this invocation to run.json; a run directory pools every unit tagged into it, so each tagging call
     is kept."""
     rules = load_rules(rules_path)
@@ -343,7 +350,7 @@ def write_run_record(out: Path, rules_path: Path, units: list, msemblator_runs: 
     if previous["invocations"] and previous["invocations"][0]["rules"]["sha256"] != rules.sha256:
         raise ValueError("this run directory was tagged with another rule file; use a new run directory")
     record = {
-        "tool": "msdial-spectrum-catalog.l3si-v1", "package_version": __version__,
+        "tool": f"msdial-spectrum-catalog.{tool}", "package_version": __version__,
         "git_commit": git_commit(), "python": sys.version.split()[0], "platform": platform.platform(),
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "rules": {"file": rules_path.name, "version": rules.version, "sha256": rules.sha256},

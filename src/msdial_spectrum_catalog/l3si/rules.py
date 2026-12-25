@@ -52,6 +52,9 @@ class TagList:
     measured: dict
     provisional: bool
     windows: dict = field(default_factory=dict)
+    layer: str = "motif"    # V2: motif (a rule list) or signal (one product ion or neutral loss)
+    motifs: tuple = ()      # V2: the motifs it is tested against; the first one names the tag
+    info: dict = field(default_factory=dict)   # V2: formula, source and other descriptive fields for the dictionary
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,9 @@ class RuleSet:
     decoy_shifts: tuple
     emission: dict
     lists: tuple
+    grade: dict = field(default_factory=dict)     # V2: when a tag counts as L3-SI (min_right, min_known, units)
+    motifs: dict = field(default_factory=dict)    # V2: {motif: {name, short, smarts}}
+    left_out: tuple = ()                          # V2: tags that have no rule, with the reason
 
     def k_for(self, gate: str, neutral_mass: float) -> int:
         if gate == "K1":
@@ -111,17 +117,22 @@ def _parse_list(raw: dict) -> TagList:
         rules.append(Rule(tuple((k, v) for k, v, _ in items), float(rule["r"]), polarity, text))
     if family == "formula" and raw.get("mode") not in ("pos", "neg"):
         raise RuleFileError(f"{raw['list_id']}: a formula list needs mode pos or neg")
-    if family == "formula" and (not raw.get("adducts") or set(raw["adducts"]) - {"[M+H]+", "[M-H]-"}):
-        raise RuleFileError(f"{raw['list_id']}: formula lists take [M+H]+ or [M-H]- (the K rule bins on the "
-                            "protonated or deprotonated neutral mass)")
     if family == "formula" and raw.get("gate") not in ("K_A", "K1"):
         raise RuleFileError(f"{raw['list_id']}: a formula list needs gate K_A or K1")
+    allowed = {"[M+H]+", "[M-H]-"} | ({"[M+Na]+", "[M]+"} if raw.get("gate") == "K1" else set())
+    if family == "formula" and (not raw.get("adducts") or set(raw["adducts"]) - allowed):
+        raise RuleFileError(f"{raw['list_id']}: formula lists take [M+H]+ or [M-H]- (the K rule bins on the "
+                            "protonated or deprotonated neutral mass); with gate K1 also [M+Na]+ and [M]+")
+    if raw.get("layer", "motif") not in ("motif", "signal"):
+        raise RuleFileError(f"{raw['list_id']}: layer is motif or signal")
     if family == "mass" and not {"ion_da", "loss_da", "loss_ppm"} <= set(raw.get("windows", {})):
         raise RuleFileError(f"{raw['list_id']}: a mass list needs windows ion_da, loss_da and loss_ppm")
     return TagList(list_id=raw["list_id"], tag=raw["tag"], name=raw.get("name", raw["tag"]), family=family,
                    mode=raw.get("mode"), adducts=tuple(raw.get("adducts", ())), gate=raw.get("gate", "none"),
                    rules=tuple(rules), measured=dict(raw.get("measured", {})),
-                   provisional=bool(raw.get("provisional", False)), windows=dict(raw.get("windows", {})))
+                   provisional=bool(raw.get("provisional", False)), windows=dict(raw.get("windows", {})),
+                   layer=raw.get("layer", "motif"), motifs=tuple(raw.get("motifs", ())) or (raw["tag"],),
+                   info=dict(raw.get("info", {})))
 
 
 def load_rules(path: Path) -> RuleSet:
@@ -143,12 +154,17 @@ def load_rules(path: Path) -> RuleSet:
     for key in ("min_precision", "max_fdr", "min_fired"):
         if key not in emission:
             raise RuleFileError(f"emission.{key} is required")
+    grade = dict(raw.get("grade", {}))
+    if grade and (not {"min_right", "min_known", "units"} <= set(grade)
+                  or not grade["units"] or set(grade["units"]) - {"spectrum", "compound"}):
+        raise RuleFileError("grade needs min_right, min_known and units (spectrum, compound or both)")
     return RuleSet(version=raw["rules_version"], sha256=hashlib.sha256(data).hexdigest(),
                    formula_tolerance={k: (float(v["T_mda"]), float(v["R_ppm"]))
                                       for k, v in raw["formula_tolerance"].items()},
                    k_bins=tuple(float(b) for b in k_rule["bins"]), k_values=tuple(int(k) for k in k_rule["k"]),
                    precursor_exclusion_da=float(raw.get("precursor_exclusion_da", 0.020)),
-                   decoy_shifts=shifts, emission=emission, lists=lists)
+                   decoy_shifts=shifts, emission=emission, lists=lists, grade=grade,
+                   motifs=dict(raw.get("motifs", {})), left_out=tuple(raw.get("left_out", ())))
 
 
 _QTOF_NAMES = ("LCMS-9030", "LCMS-9050", "LCMS 9030", "LCMS 9050", "6545", "6546", "6550", "6530", "6540",

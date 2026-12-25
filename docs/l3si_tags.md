@@ -1,4 +1,105 @@
-# L3-SI substructure tags (V1)
+# L3-SI substructure tags
+
+There are two versions. **V2** (`l3si-annotate`) writes every tag and says beside it how often that tag was right on
+known spectra. **V1** (`l3si-tag`) held back every list that was not precise enough; its runs stay readable. V2 uses
+V1's matching, formula candidates, instrument classes and decoys, described from "V1" on.
+
+## V2: every tag, with its error rates
+
+A tag that is wrong in 30 % of the cases still holds information, for a person and for machine learning. So V2
+suppresses nothing. The 90 % line only decides which tags are called `L3-SI`; the others are a `notice`.
+
+### Two layers
+
+- **Signal tags**: every single product ion or neutral loss of the P2 diagnostics, of the literature and of the lists
+  below. Id: `pi.<formula>.<mode>`, `nl.<formula>.<mode>`, or `ion.<m/z>.<mode>` and `nl.<mass>.<mode>` where a list was
+  learned on masses. Present: a peak in the window (0.01 Da; the window of its list for a mass) with 1 % or more of the
+  base peak.
+- **Motif tags**: the rule lists. V1's lists are unchanged and keep their ids. V2 brings back the mined lists that V1
+  left out, the lipid lists, and, for a motif without a mined list, its pre-registered rule (`f0`: any of its literature
+  ions, gated by the formula). No rule or threshold was fitted for V2.
+
+`tools/ws8_l3si/motif-definitions.json` holds the structure definition (SMARTS) and the literature ions of each motif.
+`build_rules_v2.py` joins them with the local lists into the rule file, which also names the tags left out and why.
+The rule file and every table made from private libraries stay on the machine.
+
+### Present, absent, not testable
+
+| Code | Meaning |
+|---|---|
+| `1`, `0` | present, absent |
+| `a` | not testable: the tag is defined for other precursor types |
+| `f` | not testable: a formula is needed and none is known. Where no peak lies at any item of the list, no formula could make it fire, and the tag is absent |
+| `s` | not testable: the ions lie below the lowest fragment m/z of the unit. This is a **proxy** for the scan start, which the raw headers do not hold; units with fewer than 200 spectra have none |
+| `m`, `g` | not testable: m/z values without decimals; formula too large for the sub-formula search |
+| empty | the tag belongs to the other ion mode |
+
+### Error rates
+
+`measure_rates.py` counts all known spectra where a tag could be tested, not only the tagged ones:
+
+- `wrong` = FP / (TP + FP), `fpr` = FP / (FP + TN), `missed` = FN / (TP + FN);
+- per spectrum and per compound (InChIKey first block, equal weight), with N and a 95 % interval that allows for
+  repeated spectra of one compound;
+- in sets that are never pooled: `small` (strict library matches), `lipid` (LBM2), `small_not_vs20` (compounds that the
+  development library does not hold) and `vs20` (its out-of-fold results);
+- split by DDA/DIA and by instrument class where at least 20 cases exist;
+- `missed_rich`: missed among spectra with 5 or more fragment peaks;
+- `below_scan_share` and `missed_with_below_scan`: what the scan-start proxy takes out, and `missed` without it;
+- `wrong_tight`, `missed_tight` (signal tags): the same with the mass tolerance of the instrument class. A window of
+  0.01 Da holds both H2PO4- and HSO4-.
+
+`circular` names the lipid classes whose LBM2 rule demands an ion of the tag. Those lipids were named with that ion, so
+their numbers look better than they are. `union.<motif>.<mode>` rows count "any list or single ion of the motif". They
+are sums of frozen tags, not fitted rules.
+
+For lists under a formula gate the numbers with the library formula are the best case. `pick_known.py` draws known
+spectra for MS-FINDER, `known_states.py --msfinder-run` evaluates them as if they were unknown, and
+`measure_rates.py --predicted` adds the `predicted` rows, weighted by the drawing probability.
+
+How to read the rates: all known spectra passed a library match, so they are cleaner than unknown ones and `missed` is
+probably too low for unknowns. `wrong` depends on how common the motif is; `fpr` does not.
+
+### Grade
+
+| Spectrum | Numbers used |
+|---|---|
+| strict library match | `small`, same formula source |
+| LBM2 lipid | `lipid`, same formula source |
+| unidentified | `small` with predicted formulas; no `L3-SI` when the `lipid` numbers are known and below the line |
+
+`L3-SI` needs at least `min_right` (0.9) with at least `min_known` (20) tagged known cases in every unit of
+`grade.units` (spectra and compounds). A lipid number does not count alone when the tag is circular. A measured tag
+below the line is a `notice`, and `not_measured` means too few known cases. The setting is part of the rule file.
+
+### Running
+
+```
+python tools/ws8_l3si/build_rules_v2.py --v1 <V1 rules> --mined <TSV> --lipid <folder> \
+    --lipid-names <JSON> --class-rules <TSV> --out <rules>
+python tools/ws8_l3si/known_states.py --rules <rules> --units <units.json> --out <states.parquet>
+python tools/ws8_l3si/measure_rates.py --rules <rules> --states <states.parquet> ... --out <rates.tsv>
+python -m msdial_spectrum_catalog.cli l3si-annotate --rules <rules> --rates <rates.tsv> --out <run dir> \
+    --devset <units.json> [--msfinder-run <run dir> ...] [--msemblator-run <run dir> ...] [--workers N] [--skip-done]
+```
+
+Without `--devset` and `--units`, `l3si-annotate` only applies a new table of rates to a finished run. A table that was
+measured with another rule file is refused.
+
+| File | Holds |
+|---|---|
+| `units/<unit>/states.tsv.gz` | one row per spectrum, one column per tag, with the codes above |
+| `units/<unit>/tags.tsv` | one row per present tag: item, expected and observed m/z, error in mDa and ppm, relative intensity, formula source and rank, decoy numbers, rates, grade, reason and text |
+| `units/<unit>/present.tsv`, `unit.json` | what the second pass reads |
+| `tag_dictionary.tsv` | one row per tag and ion mode: name, motifs, ions and losses, rule, tolerance, source, SMARTS, rates, counts of the run |
+| `tag_rates.tsv` | the full table of rates that was used |
+| `strata.tsv`, `summary.json` | decoy numbers per stratum (motif lists only), counts per tag and grade, tags left out |
+
+The text of a tag reads like "Hexose tag (wrong A % of N spectra, B % of M compounds; missed C % of K)". Its numbers come
+from the table. Tables of absences are kept wide, because one row per spectrum and absent tag would be over a hundred
+million rows for the campaign.
+
+## V1
 
 L3-SI attaches substructure tags (a hexosyl unit, a sulfo group, a phosphoethanolamine head group, and so on)
 to representative MS/MS spectra from rules over fragment ions and neutral losses. A tag says that the spectrum
@@ -163,4 +264,4 @@ check gives small molecules and lipids apart.
 | `units/<unit>/tags.tsv` | real fires with the matched peaks, `ms2_analyser`, the stratum's FDR estimates, `emitted` and `reason` |
 | `strata.tsv`, `summary.json` | per-stratum N, T, decoy counts, FDR estimates and the emission decision |
 
-`tags.tsv` names spectra by unit key and alignment ID, the same keys msemblator results use.
+In both versions `tags.tsv` names spectra by unit key and alignment ID, the same keys msemblator results use.
