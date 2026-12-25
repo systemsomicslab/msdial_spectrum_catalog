@@ -6,19 +6,24 @@ absent or not testable (`evaluate`), and a present tag carries its measured erro
 Per unit, `units/<unit_key>/` holds
 - `states.tsv.gz`: one row per spectrum, one column per tag of either ion mode, with the codes of STATE_CODES;
 - `tags.tsv`: one row per present tag: ions or losses, observed m/z, error, relative intensity, formula source, decoy
-  numbers, error rates, grade and a short text;
+  numbers, CE, error rates, CE condition, grade and a short text;
 - `present.tsv` and `unit.json`: what pass 2 reads. Pass 2 can be repeated with a new table of error rates.
 The run holds `tag_dictionary.tsv` (what each tag means), `tag_rates.tsv` (a copy of the table that was used),
 `strata.tsv` (decoy numbers) and `summary.json`.
 
-Grade of a present tag, from the known spectra most like this one:
+How often a fragment is telling depends on the collision energy (CE). So the numbers beside a tag are those of the known
+spectra with a similar CE (CE_BINS), and the name `L3-SI` needs the CE condition of the tag (`ce_condition.py` in
+`tools/ws8_l3si`): at that energy more than `min_right` of the tagged known spectra hold the motif, tested on compounds
+that did not choose the condition.
+
+Grade of a present tag:
 - a strict library match is judged by the small-molecule numbers and an LBM2 lipid by the lipid numbers, both with the
   formula source of the spectrum. An unidentified spectrum may be either: it takes the small-molecule numbers for
-  predicted formulas, and is no L3-SI when the lipid numbers are known and below the line;
-- `L3-SI`: at least `min_right` of the tagged known cases hold the motif, with at least `min_known` cases, in every
-  unit of the setting (spectra, compounds). A lipid number does not count alone when the LBM2 rule of a class demands
-  an ion of the tag: the small-molecule numbers must pass too;
-- `notice`: measured, below that line; `not_measured`: too few known cases.
+  predicted formulas, and is no L3-SI when the lipid numbers are known and do not pass;
+- `L3-SI`: the condition of the tag passed its test, the CE of the spectrum is known and meets it, and the tag is not
+  below the line on this instrument class. A lipid number does not count alone when the LBM2 rule of a class demands an
+  ion of the tag: the small-molecule numbers must pass too;
+- `notice`: every other measured tag; `not_measured`: too few known cases. `grade_reason` says why.
 """
 
 from __future__ import annotations
@@ -55,8 +60,14 @@ RATE_COLUMNS = ("wrong", "wrong_n", "wrong_compound", "wrong_compound_n", "fpr",
                 "missed_compound", "missed_compound_n")
 # spectra with 5 fragment peaks or more; what the scan-start proxy takes out, and the missed rate if it is not used
 PROXY_COLUMNS = ("missed_rich", "missed_rich_n", "below_scan_share", "missed_with_below_scan")
-TAG_COLUMNS = (*PRESENT_COLUMNS, "ms2_analyser", "fdr_background", "fdr_decoy_ratio", "rate_set", *RATE_COLUMNS,
-               "grade", "grade_reason", "text")
+# the CE condition: its result (yes, no, few, unstable), and the test on the compounds that did not choose it
+TEST_COLUMNS = ("ce_result", "test_wrong", "test_n", "test_compounds", "test_wrong_lo", "test_wrong_hi")
+CONDITION_COLUMNS = ("ce_condition", *TEST_COLUMNS, "ce_splits", "test_ce_low", "test_ce_high", "range_wrong",
+                     "range_wrong_n", "range_missed", "range_missed_n", "range_right_by_class", "missed_with_ion",
+                     "missed_with_ion_n")
+TAG_COLUMNS = (*PRESENT_COLUMNS, "ms2_analyser", "ce", "ce_unit", "ce_note", "fdr_background", "fdr_decoy_ratio",
+               "rate_set", "rate_ce", *RATE_COLUMNS, "ce_condition", *TEST_COLUMNS, "grade", "grade_reason", "text")
+CE_BINS = (("<= 20", 0, 20), ("20-30", 20, 30), ("30-40", 30, 40), ("40-50", 40, 50), ("> 50", 50, float("inf")))
 
 
 # ------------------------------------------------------------------------------------------------ pass 1
@@ -191,73 +202,111 @@ class Rates:
             if head != f"# rules_sha256={rules.sha256}":
                 raise ValueError("the table of error rates was measured with another rule file")
             for row in csv.DictReader(handle, delimiter="\t"):
-                if row["split"] == "all":
-                    self.rows[row["tag_id"], row["motif"], row["mode"], row["set"], row["formula_source"]] = row
+                if row["split"] == "all" or row["split"].startswith("ce="):
+                    self.rows[row["tag_id"], row["motif"], row["mode"], row["set"], row["formula_source"],
+                              row["split"]] = row
 
     def get(self, tag_id, motif, mode, known, source):
-        return self.rows.get((tag_id, motif, mode, known, source))
+        return self.rows.get((tag_id, motif, mode, known, source, "all"))
 
 
-def verdict(row: dict | None, grade: dict) -> str:
-    """right, wrong or unknown: whether the row clears the line in every unit of the setting."""
-    if row is None:
-        return "unknown"
-    clears = True
-    for unit in grade["units"]:
-        name = "wrong" if unit == "spectrum" else "wrong_compound"
-        if not row.get(name) or int(float(row[f"{name}_n"] or 0)) < grade["min_known"]:
-            return "unknown"
-        clears &= 1 - float(row[name]) >= grade["min_right"]
-    return "right" if clears else "wrong"
+def ce_bin(ce: float | None) -> str:
+    """The name of the range of CE_BINS that holds the value; empty without a value."""
+    return next((name for name, low, high in CE_BINS if ce is not None and low < ce <= high), "")
 
 
-def grade_tag(rates: Rates, grade: dict, tag_id: str, motif: str, mode: str, tier: str, source: str):
+def read_energies(path: Path | None) -> dict:
+    """{unit_key: {alignment_id: (CE or None, unit, note)}} from the table of `tools/ws8_l3si/spectrum_ce.py`."""
+    energies: dict = {}
+    if path is None:
+        return energies
+    with path.open(encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle, delimiter="\t"):
+            energies.setdefault(row["unit_key"], {})[row["alignment_id"]] = (
+                float(row["ce"]) if row["ce"] else None, row["ce_unit"], row["ce_note"])
+    return energies
+
+
+def verdict(row: dict | None, grade: dict, ce: float | None, tclass: str) -> str:
+    """`above_line`, or the reason why the tag gets no name. `too_few_known_cases` leaves the question open."""
+    if row is None or not row.get("wrong") or int(float(row["wrong_n"] or 0)) < grade["min_known"] \
+            or row.get("ce_result", "") in ("", "few"):
+        return "too_few_known_cases"
+    if row["ce_result"] != "yes":
+        return "unstable_ce_condition" if row["ce_result"] == "unstable" else "below_line"
+    if ce is None:
+        return "no_ce"
+    if ce < float(row["ce_min"]) or row["ce_max"] and ce > float(row["ce_max"]):
+        return "outside_ce_condition"
+    for part in filter(None, row.get("range_right_by_class", "").split(";")):
+        name, _, numbers = part.partition("=")
+        right, _, n = numbers.partition("/")
+        if name == tclass and int(n) >= grade["min_known"] and float(right) <= grade["min_right"]:
+            return "below_line_on_this_instrument"
+    return "above_line"
+
+
+def grade_tag(rates: Rates, grade: dict, tag_id: str, motif: str, mode: str, tier: str, source: str,
+              ce: float | None, tclass: str):
     """(set used, its row or None, grade, reason)."""
     predicted = source if source in ("library", "none") else "predicted"
-    small = rates.get(tag_id, motif, mode, "small", predicted)
-    lipid = rates.get(tag_id, motif, mode, "lipid", predicted)
-    if tier == "LBM2":
-        found = verdict(lipid, grade)
-        if found == "unknown":
-            return "lipid", lipid, "not_measured", "too_few_known_cases"
-        if found == "wrong":
-            return "lipid", lipid, "notice", "below_line"
-        if lipid.get("circular") and verdict(small, grade) != "right":
-            return "lipid", lipid, "notice", "ion_demanded_by_lipid_rule"
-        return "lipid", lipid, "L3-SI", "above_line"
-    found = verdict(small, grade)
-    if found == "unknown":
-        return "small", small, "not_measured", "too_few_known_cases"
-    if found == "wrong":
-        return "small", small, "notice", "below_line"
-    if tier != "VS21 strict" and verdict(lipid, grade) == "wrong":
-        return "small", small, "notice", "below_line_for_lipids"
-    return "small", small, "L3-SI", "above_line"
+    rows = {known: rates.get(tag_id, motif, mode, known, predicted) for known in ("small", "lipid")}
+    found = {known: verdict(row, grade, ce, tclass) for known, row in rows.items()}
+    known = "lipid" if tier == "LBM2" else "small"
+    reason = found[known]
+    if reason == "above_line":
+        if known == "lipid" and rows["lipid"].get("circular") and found["small"] != "above_line":
+            reason = "ion_demanded_by_lipid_rule"
+        elif tier not in ("LBM2", "VS21 strict") and found["lipid"] not in ("above_line", "too_few_known_cases"):
+            reason = "below_line_for_lipids"
+    name = {"above_line": "L3-SI", "too_few_known_cases": "not_measured"}.get(reason, "notice")
+    return known, rows[known], name, reason
+
+
+def rates_at(rates: Rates, row: dict | None, ce: float | None, grade: dict) -> tuple[dict, str]:
+    """The numbers to print beside a tag: of the CE range of the spectrum, or of all CE where that range has too few."""
+    if row is None:
+        return {}, ""
+    near = rates.rows.get((row["tag_id"], row["motif"], row["mode"], row["set"], row["formula_source"],
+                           f"ce={ce_bin(ce)}"))
+    if near and near.get("wrong") and int(float(near["wrong_n"])) >= grade["min_known"]:
+        return near, ce_bin(ce)
+    return row, "all"
+
+
+def condition_text(row: dict | None) -> str:
+    """Such as ">= 40", "any", or empty where no condition passed."""
+    return row["ce_condition"] if row and row.get("ce_result") == "yes" else ""
 
 
 def _percent(row: dict, name: str, unit: str = "") -> str:
     return f"{100 * float(row[name]):.0f} % of {int(float(row[name + '_n'])):,}{unit}"
 
 
-def tag_text(tag_list: TagList, short: str, row: dict | None) -> str:
-    """Such as "Hexose tag (wrong 18 % of 512 spectra, 12 % per compound, 180 compounds; missed 83 % of 2,447)"."""
+def tag_text(tag_list: TagList, short: str, row: dict | None, scope: str = "all", needed: str = "") -> str:
+    """Such as "Hexose tag (CE 30-40: wrong 18 % of 512 spectra, 180 compounds; missed 83 % of 2,447; right at any CE)".
+    """
     name = f"{short} tag" if tag_list.layer == "motif" else f"{tag_list.name}, {short.lower()}"
     parts = []
     if row and row.get("wrong"):
         parts.append(f"wrong {_percent(row, 'wrong', ' spectra')}")
-        if row.get("wrong_compound"):
-            share, compounds = 100 * float(row["wrong_compound"]), int(float(row["wrong_compound_n"]))
-            parts[0] += f", {share:.0f} % per compound, {compounds:,} compounds"
+        if row.get("wrong_compound_n"):
+            parts[0] += f", {int(float(row['wrong_compound_n'])):,} compounds"
     if row and row.get("missed"):
         parts.append(f"missed {_percent(row, 'missed')}")
-    return f"{name} ({'; '.join(parts) if parts else 'no known cases'})"
+    if not parts:
+        return f"{name} (no known cases)"
+    parts[0] = f"{'all CE' if scope == 'all' else 'CE ' + scope}: {parts[0]}"
+    parts.append("no CE condition" if not needed else "right at any CE" if needed == "any" else f"right at CE {needed}")
+    return f"{name} ({'; '.join(parts)})"
 
 
-def finalize(rules_path: Path, rates_path: Path, out: Path) -> dict:
-    """Pool the decoys, add rates, grade and text to every present tag, and write the dictionary."""
+def finalize(rules_path: Path, rates_path: Path, out: Path, ce_path: Path | None = None) -> dict:
+    """Pool the decoys, add CE, rates, grade and text to every present tag, and write the dictionary."""
     rules = load_rules(rules_path)
     require_v2(rules)
     rates = Rates(rates_path, rules)
+    energies = read_energies(ce_path)
     by_id = {item.list_id: item for item in rules.lists}
     units = []
     for path in sorted((out / "units").glob("*/unit.json")):
@@ -270,47 +319,62 @@ def finalize(rules_path: Path, rates_path: Path, out: Path) -> dict:
         raise FileNotFoundError(f"no tagged units under {out / 'units'}")
     strata = _pool_decoys([unit for unit in units if unit["status"] == "ok"])
     counts: dict = {}
+    reasons: dict = {}
     graded: dict = {}
-    with_l3si = 0
+    with_l3si = tagged = tagged_with_ce = 0
     for unit in units:
         if unit["status"] != "ok":
             continue
         folder = out / "units" / unit["unit_key"]
-        chosen = set()
+        here = energies.get(unit["unit_key"], {})
+        chosen, seen = set(), {}
         with (folder / "present.tsv").open(encoding="utf-8", newline="") as source, \
                 (folder / "tags.tsv").open("w", encoding="utf-8", newline="") as target:
             writer = csv.DictWriter(target, TAG_COLUMNS, delimiter="\t", lineterminator="\n")
             writer.writeheader()
             for row in csv.DictReader(source, delimiter="\t"):
                 tag_list = by_id[row["tag_id"]]
+                ce, unit_of_ce, note = here.get(row["alignment_id"], (None, "", "not in the CE table"))
+                seen[row["alignment_id"]] = ce is not None
                 case = (row["tag_id"], row["motif"], row["mode"], row["tier"] if row["tier"] in ("LBM2", "VS21 strict")
-                        else "", row["formula_source"])
+                        else "", row["formula_source"], ce, unit["instrument_class"])
                 if case not in graded:
                     known, found, grade, reason = grade_tag(rates, rules.grade, *case)
+                    near, scope = rates_at(rates, found, ce, rules.grade)
                     short = rules.motifs.get(row["motif"], {}).get("short", row["motif"])
-                    graded[case] = {"rate_set": known, **{c: (found or {}).get(c, "") for c in RATE_COLUMNS},
-                                    "grade": grade, "grade_reason": reason, "text": tag_text(tag_list, short, found)}
+                    graded[case] = {
+                        "rate_set": known, "rate_ce": scope, **{c: near.get(c, "") for c in RATE_COLUMNS},
+                        "ce_condition": condition_text(found), **{c: (found or {}).get(c, "") for c in TEST_COLUMNS},
+                        "grade": grade, "grade_reason": reason,
+                        "text": tag_text(tag_list, short, near, scope, condition_text(found))}
                 stratum = strata.get(_stratum(row["tag_id"], row["mode"], row["acquisition"], row["formula_source"]))
                 writer.writerow({**row, **graded[case], "ms2_analyser": unit["ms2_analyser"],
+                                 "ce": "" if ce is None else f"{ce:g}", "ce_unit": unit_of_ce, "ce_note": note,
                                  "fdr_background": "" if not stratum else stratum["fdr_background"],
                                  "fdr_decoy_ratio": "" if not stratum else stratum["fdr_decoy_ratio"]})
-                grade = graded[case]["grade"]
-                total = counts.setdefault(row["tag_id"], {})
-                total[grade] = total.get(grade, 0) + 1
+                grade, reason = graded[case]["grade"], graded[case]["grade_reason"]
+                for table, name in ((counts, grade), (reasons, reason)):
+                    total = table.setdefault(row["tag_id"], {})
+                    total[name] = total.get(name, 0) + 1
                 if grade == "L3-SI":
                     chosen.add(row["alignment_id"])
         with_l3si += len(chosen)
+        tagged += len(seen)
+        tagged_with_ce += sum(seen.values())
     _write_table(out / "strata.tsv", list(strata.values()))
     (out / "tag_rates.tsv").write_bytes(rates_path.read_bytes())
     _write_dictionary(out / "tag_dictionary.tsv", rules, rates, units)
     summary = {"rules_version": rules.version, "rules_sha256": rules.sha256, "rates_sha256": rates.sha256,
+               "ce_sha256": sha256_file(ce_path) if ce_path else None,
                "grade": rules.grade, "state_codes": STATE_MEANINGS,
                "totals": {"units": len(units), "units_skipped": sum(unit["status"] != "ok" for unit in units),
                           "spectra": sum(unit.get("spectra", 0) for unit in units),
+                          "spectra_with_tags": tagged, "spectra_with_tags_and_ce": tagged_with_ce,
                           "tags_present": sum(sum(total.values()) for total in counts.values()),
                           "tags_l3si": sum(total.get("L3-SI", 0) for total in counts.values()),
                           "spectra_with_l3si": with_l3si},
-               "tags": dict(sorted(counts.items())), "left_out": list(rules.left_out)}
+               "tags": dict(sorted(counts.items())), "reasons": dict(sorted(reasons.items())),
+               "left_out": list(rules.left_out)}
     (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
 
@@ -385,7 +449,8 @@ def _write_dictionary(path: Path, rules: RuleSet, rates: Rates, units: list) -> 
                 if found is None:
                     continue
                 label = known if source != "predicted" else f"{known}_predicted"
-                row.update({f"{label}_{column}": found.get(column, "") for column in (*RATE_COLUMNS, *PROXY_COLUMNS)})
+                row.update({f"{label}_{column}": found.get(column, "")
+                            for column in (*RATE_COLUMNS, *CONDITION_COLUMNS, *PROXY_COLUMNS)})
                 if known == "lipid":
                     row["lipid_ion_demanded_by_rule_of"] = found.get("circular", "")
             if item.mode:

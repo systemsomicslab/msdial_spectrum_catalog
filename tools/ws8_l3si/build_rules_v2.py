@@ -1,10 +1,12 @@
 """Collect the frozen L3-SI lists and their single ions into one V2 rule file. Nothing is tuned here.
 
 usage: python tools/ws8_l3si/build_rules_v2.py --v1 <V1 rule file> --mined <phase 2 rules TSV> --lipid <folder of the lipid lists>
-           --lipid-names <JSON: list name to motif> --class-rules <class_rules.tsv of LBM2> --out <rule file>
+           --lipid-names <JSON: list name to motif> --class-rules <class_rules.tsv of LBM2>
+           [--new-lists <JSON of select_lists.py>] --out <rule file>
 
 Motif layer: the V1 lists as they are; the mined lists that V1 left out; for a motif without a mined list its
-pre-registered rule (any literature ion of "f0"); the lipid lists. Signal layer: every ion or loss of the P2
+pre-registered rule (any literature ion of "f0"); the lipid lists; the lists that select_lists.py chose among
+literature ions on a public library, one per precursor type (`.v3`). Signal layer: every ion or loss of the P2
 diagnostics, of motif-definitions.json and of the rules above, each as a tag of its own. The output holds private
 lists: it stays on the machine and is named by its checksum.
 """
@@ -66,6 +68,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("--v1", "--mined", "--lipid", "--lipid-names", "--class-rules", "--out"):
         parser.add_argument(name, required=True, type=Path)
+    parser.add_argument("--new-lists", type=Path)
     args = parser.parse_args()
     definitions = json.loads((HERE / "motif-definitions.json").read_text(encoding="utf-8"))
     motifs = definitions["motifs"]
@@ -121,6 +124,17 @@ def main() -> None:
             "rules": parse_lipid_list(table[chosen]), "windows": windows, "provisional": True, "layer": "motif",
             "motifs": [tag], "info": {"source": f"lipid list ({chosen[0]}, target {chosen[1]:g})", "since": "v2"}})
 
+    signal_lists = list(lists)     # the single ions of the new lists stay in the lists
+    for item in json.loads(args.new_lists.read_text(encoding="utf-8")) if args.new_lists else ():
+        tag = item["motif"]
+        known = item["precursor_types"] in ([ADDUCT["pos"][0]], [ADDUCT["neg"][0]])
+        lists.append({
+            "list_id": f"{tag}.{item['group']}.{item['version']}", "tag": tag, "name": motifs[tag]["name"],
+            "family": "formula", "mode": item["mode"], "adducts": item["precursor_types"],
+            "gate": "K_A" if known and tag in definitions["k_gate"]["K_A"] else "K1", "rules": item["rules"],
+            "layer": "motif", "motifs": [tag],
+            "info": {"source": "literature ions, chosen on VS20 for each precursor type", "since": item["version"]}})
+
     # signal layer
     signals: dict = {}
 
@@ -157,7 +171,7 @@ def main() -> None:
                     adducts = ADDUCT[mode] + (["[M]+"] if tag in ("trimethylammonium", "carnitine_backbone",
                                                                   "phosphocholine") else [])
                     add(kind, mode, tag, source, formula, adducts=adducts)
-    for item in lists:
+    for item in signal_lists:
         for rule in item["rules"]:
             for kind, value in rule["items"]:
                 if item["family"] == "formula":
@@ -201,7 +215,7 @@ def main() -> None:
                                             (definitions["fragments"][part[1:]] if part[0] == "@" else [part])]}
                            for tag, motif in motifs.items()},
                    description="L3-SI V2: every frozen motif list and every single ion or loss; local only",
-                   grade={"min_right": 0.9, "min_known": 20, "units": ["spectrum", "compound"]})
+                   grade={"min_right": 0.9, "min_known": 30, "min_compounds": 10, "min_splits": 0.5})
     args.out.write_text(json.dumps(payload, indent=1), encoding="utf-8")
     checked = load_rules(args.out)
     motif_lists = [item for item in checked.lists if item.layer == "motif"]

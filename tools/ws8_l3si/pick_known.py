@@ -23,7 +23,6 @@ from motif_truth import MotifTruth
 
 PER_COMPOUND = 2.0
 OTHER_SHARE = 0.4
-ADDUCTS = ("[M+H]+", "[M-H]-")
 
 
 def main() -> None:
@@ -35,12 +34,13 @@ def main() -> None:
     parser.add_argument("--group", default="known")
     args = parser.parse_args()
     table = pd.read_parquet(args.states)
-    table = table[table.adduct.isin(ADDUCTS) & (table.precursor_mz < args.max_mz)
+    gated = [name for name in table if name.startswith("could|")]     # only where a list takes the precursor type
+    table = table[table[gated].any(axis=1) & (table.precursor_mz < args.max_mz)
                   & (table.reference_adduct == table.adduct)].reset_index(drop=True)
     truth = MotifTruth()
     known = [truth(smiles) for smiles in table.smiles]
     cells = []
-    for column in [name for name in table if name.startswith("could|")]:
+    for column in gated:
         motif = truth.motifs.index(column[6:].split(".")[0])
         holds = np.array([-1 if row is None else int(row[motif]) for row in known])
         use = np.flatnonzero(table[column].to_numpy() & (holds >= 0))

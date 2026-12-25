@@ -6,7 +6,8 @@ usage: python tools/ws8_l3si/known_states.py --rules <rule file> --units <units 
 Known: the representative annotation is a strict library match or an LBM2 lipid. Without --msfinder-run the formula
 lists get the library formula. With it, only spectra that have MS-FINDER formulas are evaluated, on those formulas, as
 an unidentified spectrum would be. Columns: `tag|<id>` holds a code (CODES), `could|<id>` whether any formula could
-make the list fire. Reads the units only. The table holds names and structures of private libraries: keep it local.
+make the list fire, `item|<id>` whether a peak lies at one of the ions or losses of a motif list.
+Reads the units only. The table holds names and structures of private libraries: keep it local.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ sys.path.insert(0, str(HERE.parents[1] / "src"))
 from msdial_spectrum_catalog.l3si.evaluate import evaluate, matched_items, scan_start  # noqa: E402
 from msdial_spectrum_catalog.l3si.match import FormulaContext, Spectrum  # noqa: E402
 from msdial_spectrum_catalog.l3si.rules import load_rules, ms2_analyser  # noqa: E402
-from msdial_spectrum_catalog.l3si.select import could_fire  # noqa: E402
+from msdial_spectrum_catalog.l3si.select import any_item, could_fire  # noqa: E402
 from msdial_spectrum_catalog.l3si.sources import (LIBRARY_GATE_TIERS, read_msfinder_formulas, read_unit,  # noqa: E402
                                                   unit_metadata)
 from msdial_spectrum_catalog.msemblator_batch import load_units  # noqa: E402
@@ -51,6 +52,7 @@ def states_of_unit(job):
     ids = [item.list_id for item in rules.lists]
     gated = [item for item in rules.lists if item.family == "formula"]
     signals = [(i, item) for i, item in enumerate(rules.lists) if item.layer == "signal" and item.info.get("formula")]
+    motif_lists = [item for item in rules.lists if item.layer == "motif"]
     records, states, possible = [], [], []
     for item in spectra:
         if item.tier not in LIBRARY_GATE_TIERS:
@@ -71,7 +73,9 @@ def states_of_unit(job):
         context = FormulaContext(Spectrum(item.peaks, item.precursor_mz, item.mode),
                                  rules.formula_tolerance[meta["instrument_class"]], rules.precursor_exclusion_da)
         possible.append([tag_list.mode == item.mode and item.precursor_type in tag_list.adducts
-                         and could_fire(tag_list, context) for tag_list in gated])
+                         and could_fire(tag_list, context) for tag_list in gated]
+                        + [tag_list.mode in (None, item.mode) and any_item(tag_list, context)
+                           for tag_list in motif_lists])
         states.append(row)
         known = tiers[item.alignment_id][1]
         text = {key: (known.get(key) or "").strip()
@@ -114,7 +118,8 @@ def collect(rules_path: Path, units: list, out: Path, workers: int, msfinder_run
                 possible.append(np.array(result[2], dtype=bool))
     table = pd.concat([pd.DataFrame(records, columns=COLUMNS),
                        pd.DataFrame(np.vstack(states), columns=[f"tag|{item.list_id}" for item in rules.lists]),
-                       pd.DataFrame(np.vstack(possible), columns=[f"could|{i}" for i in gated])], axis=1)
+                       pd.DataFrame(np.vstack(possible), columns=[f"could|{i}" for i in gated] + [
+                           f"item|{item.list_id}" for item in rules.lists if item.layer == "motif"])], axis=1)
     table.attrs["rules_sha256"] = rules.sha256
     table.to_parquet(out, index=False)
     print(len(jobs), "units,", total, "spectra,", len(table), "known; failed", failed, round(time.time() - started), "s")

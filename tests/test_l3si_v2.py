@@ -15,7 +15,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import test_l3si as v1  # noqa: E402
 
-from msdial_spectrum_catalog.l3si.annotate import Rates, annotate, finalize, grade_tag, tag_text  # noqa: E402
+from msdial_spectrum_catalog.l3si.annotate import (Rates, annotate, ce_bin, finalize, grade_tag, rates_at,  # noqa: E402
+                                                   tag_text)
 from msdial_spectrum_catalog.l3si.evaluate import (ABSENT, NOT_TESTABLE, PRESENT, evaluate, matched_items,  # noqa: E402
                                                    scan_start)
 from msdial_spectrum_catalog.l3si.formula import ion_mz, parse_formula  # noqa: E402
@@ -25,7 +26,7 @@ from msdial_spectrum_catalog.l3si.sources import UnitSpectrum  # noqa: E402
 
 TOOLS = HERE.parent / "tools" / "ws8_l3si"
 HAS_TOOLS = all(importlib.util.find_spec(name) for name in ("numpy", "pandas", "rdkit"))
-GRADE = {"min_right": 0.9, "min_known": 20, "units": ["spectrum", "compound"]}
+GRADE = {"min_right": 0.9, "min_known": 30, "min_compounds": 10, "min_splits": 0.5}
 
 
 def rule_file(path: Path) -> Path:
@@ -45,16 +46,18 @@ def rule_file(path: Path) -> Path:
     return path
 
 
-def rate(tag_id, known, source, wrong, n, wrong_compound, compounds, motif="hexose", circular="", split="all"):
+def rate(tag_id, known, source, wrong, n, result="yes", at=("any", 0, ""), motif="hexose", circular="", split="all",
+         by_class=""):
     return {"tag_id": tag_id, "motif": motif, "mode": "pos", "set": known, "formula_source": source, "split": split,
-            "circular": circular, "wrong": wrong, "wrong_n": n, "wrong_compound": wrong_compound,
-            "wrong_compound_n": compounds, "missed": 0.63, "missed_n": 2900}
+            "circular": circular, "wrong": wrong, "wrong_n": n, "wrong_compound": wrong, "wrong_compound_n": 50,
+            "missed": 0.63, "missed_n": 2900, "ce_condition": at[0], "ce_min": at[1], "ce_max": at[2],
+            "ce_result": result, "range_right_by_class": by_class}
 
 
 def rate_file(path: Path, rules, rows) -> Path:
     with path.open("w", encoding="utf-8", newline="") as handle:
         handle.write(f"# rules_sha256={rules.sha256}\n")
-        writer = csv.DictWriter(handle, list(rate("", "", "", 0, 0, 0, 0)), delimiter="\t", lineterminator="\n")
+        writer = csv.DictWriter(handle, list(rate("", "", "", 0, 0)), delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
     return path
@@ -115,38 +118,62 @@ class StateTest(RuleTestCase):
 
 
 class GradeTest(RuleTestCase):
-    def grade(self, rows, tier="", source="library", tag="hexose.pos.t"):
+    def grade(self, rows, tier="", source="library", ce=30.0, tclass="Orbitrap/FT"):
         rates = Rates(rate_file(self.root / "rates.tsv", self.rules, rows), self.rules)
-        return grade_tag(rates, GRADE, tag, "hexose", "pos", tier, source)[2:]
+        return grade_tag(rates, GRADE, "hexose.pos.t", "hexose", "pos", tier, source, ce, tclass)[2:]
 
-    def test_both_units_must_clear_the_line_with_enough_cases(self):
-        tag = "hexose.pos.t"
-        for numbers, expected in (((0.10, 20, 0.10, 20), ("L3-SI", "above_line")),
-                                  ((0.05, 500, 0.27, 80), ("notice", "below_line")),
-                                  ((0.11, 500, 0.02, 80), ("notice", "below_line")),
-                                  ((0.00, 500, 0.00, 19), ("not_measured", "too_few_known_cases"))):
-            self.assertEqual(self.grade([rate(tag, "small", "library", *numbers)], "VS21 strict"), expected)
+    def small(self, *args, source="library", **more):
+        return rate("hexose.pos.t", "small", source, *args, **more)
+
+    def test_the_name_needs_a_condition_that_passed_and_an_energy_inside_it(self):
+        above = (">= 40", 40, "")
+        for row, ce, expected in (
+                (self.small(0.05, 500), 30.0, ("L3-SI", "above_line")),
+                (self.small(0.30, 500, at=above), 40.0, ("L3-SI", "above_line")),
+                (self.small(0.30, 500, at=above), 39.9, ("notice", "outside_ce_condition")),
+                (self.small(0.05, 500, at=("<= 25", 0, 25)), 30.0, ("notice", "outside_ce_condition")),
+                (self.small(0.05, 500), None, ("notice", "no_ce")),
+                (self.small(0.05, 500, "no"), 30.0, ("notice", "below_line")),
+                (self.small(0.05, 500, "unstable"), 30.0, ("notice", "unstable_ce_condition")),
+                (self.small(0.00, 500, "few"), 30.0, ("not_measured", "too_few_known_cases")),
+                (self.small(0.00, 29), 30.0, ("not_measured", "too_few_known_cases"))):
+            self.assertEqual(self.grade([row], "VS21 strict", ce=ce), expected)
+
+    def test_a_tag_that_fails_on_the_instrument_class_gets_no_name_there(self):
+        row = self.small(0.05, 500, by_class="Orbitrap/FT=0.9700/400;QTOF-type=0.7700/62;other=0.5000/8")
+        for tclass, expected in (("Orbitrap/FT", "L3-SI"), ("QTOF-type", "notice"), ("other", "L3-SI")):
+            self.assertEqual(self.grade([row], "VS21 strict", tclass=tclass)[0], expected)
 
     def test_an_unidentified_spectrum_takes_the_predicted_small_molecule_numbers(self):
-        tag, good, bad = "hexose.pos.t", (0.02, 100, 0.02, 50), (0.4, 100, 0.4, 50)
-        self.assertEqual(self.grade([rate(tag, "small", "library", *good)], source="msfinder")[0], "not_measured")
-        small = rate(tag, "small", "predicted", *good)
+        self.assertEqual(self.grade([self.small(0.02, 100)], source="msfinder")[0], "not_measured")
+        small = self.small(0.02, 100, source="predicted")
         self.assertEqual(self.grade([small], source="msfinder")[0], "L3-SI")
-        self.assertEqual(self.grade([small, rate(tag, "lipid", "predicted", *bad)], source="msfinder"),
-                         ("notice", "below_line_for_lipids"))
+        lipid = rate("hexose.pos.t", "lipid", "predicted", 0.4, 100, "no")
+        self.assertEqual(self.grade([small, lipid], source="msfinder"), ("notice", "below_line_for_lipids"))
+        self.assertEqual(self.grade([small, {**lipid, "ce_result": "few"}], source="msfinder")[0], "L3-SI")
 
     def test_a_circular_lipid_number_does_not_count_alone(self):
-        tag, good = "hexose.pos.t", (0.0, 100, 0.0, 50)
-        lipid = rate(tag, "lipid", "library", *good, circular="PC")
+        lipid = rate("hexose.pos.t", "lipid", "library", 0.0, 100, circular="PC")
         self.assertEqual(self.grade([lipid], "LBM2"), ("notice", "ion_demanded_by_lipid_rule"))
-        self.assertEqual(self.grade([lipid, rate(tag, "small", "library", *good)], "LBM2")[0], "L3-SI")
+        self.assertEqual(self.grade([lipid, self.small(0.0, 100)], "LBM2")[0], "L3-SI")
         self.assertEqual(self.grade([{**lipid, "circular": ""}], "LBM2")[0], "L3-SI")
 
+    def test_the_numbers_beside_a_tag_are_those_of_its_energy(self):
+        self.assertEqual([ce_bin(ce) for ce in (None, 7, 20, 20.1, 50, 80)],
+                         ["", "<= 20", "<= 20", "20-30", "40-50", "> 50"])
+        rows = [self.small(0.05, 500), self.small(0.18, 40, split="ce=30-40"), self.small(0.5, 8, split="ce=20-30")]
+        rates = Rates(rate_file(self.root / "rates.tsv", self.rules, rows), self.rules)
+        whole = rates.get("hexose.pos.t", "hexose", "pos", "small", "library")
+        for ce, wrong, scope in ((35.0, "0.18", "30-40"), (25.0, "0.05", "all"), (None, "0.05", "all")):
+            near, found = rates_at(rates, whole, ce, GRADE)
+            self.assertEqual((near["wrong"], found), (wrong, scope))
+
     def test_text_reads_the_numbers_of_the_table(self):
-        row = {key: str(value) for key, value in rate("hexose.pos.t", "small", "library", 0.26, 1124, 0.43, 511).items()}
-        self.assertEqual(tag_text(self.rules.lists[0], "Hexose", row),
-                         "Hexose tag (wrong 26 % of 1,124 spectra, 43 % per compound, 511 compounds; "
-                         "missed 63 % of 2,900)")
+        row = {key: str(value) for key, value in self.small(0.26, 1124).items()}
+        self.assertEqual(tag_text(self.rules.lists[0], "Hexose", row, "30-40", ">= 40"),
+                         "Hexose tag (CE 30-40: wrong 26 % of 1,124 spectra, 50 compounds; missed 63 % of 2,900; "
+                         "right at CE >= 40)")
+        self.assertIn("(all CE: wrong", tag_text(self.rules.lists[0], "Hexose", row))
         self.assertEqual(tag_text(self.rules.lists[0], "Hexose", None), "Hexose tag (no known cases)")
 
     def test_rates_of_another_rule_file_are_refused(self):
@@ -155,9 +182,9 @@ class GradeTest(RuleTestCase):
         with self.assertRaises(ValueError):
             Rates(path, self.rules)
 
-    def test_a_grade_needs_its_three_settings(self):
+    def test_a_grade_needs_its_settings(self):
         raw = json.loads((self.root / "rules.json").read_text(encoding="utf-8"))
-        raw["grade"] = {"min_right": 0.9, "min_known": 20, "units": ["spot"]}
+        raw["grade"] = {"min_right": 0.9, "min_known": 20}
         (self.root / "bad.json").write_text(json.dumps(raw), encoding="utf-8")
         with self.assertRaises(RuleFileError):
             load_rules(self.root / "bad.json")
@@ -174,8 +201,11 @@ class AnnotateTest(unittest.TestCase):
         self.v1_rules = self.rules_path
         self.rules_path = rule_file(self.out.parent / "rules-v2.json")
         self.rates_path = rate_file(self.out.parent / "rates.tsv", load_rules(self.rules_path), [
-            rate("hexose.pos.t", "small", "library", 0.05, 100, 0.05, 50),
-            rate("hexose.pos.t", "small", "predicted", 0.26, 1124, 0.43, 511)])
+            rate("hexose.pos.t", "small", "library", 0.05, 100),
+            rate("hexose.pos.t", "small", "predicted", 0.26, 1124, "no")])
+        self.ce_path = self.out.parent / "ce.tsv"
+        self.ce_path.write_text("unit_key\talignment_id\tce\tce_unit\tce_note\n" + "".join(
+            f"u1\t{spot}\t30\tNCE\t\n" for spot in (1, 2, 3)) + "u1\t5\t\t\tnot recorded\n", encoding="utf-8")
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -186,7 +216,7 @@ class AnnotateTest(unittest.TestCase):
 
     def test_every_tag_is_written_with_its_numbers(self):
         self.assertEqual(annotate(self.rules_path, [self.unit], self.runs, [], self.out)[0]["status"], "ok")
-        summary = finalize(self.rules_path, self.rates_path, self.out)
+        summary = finalize(self.rules_path, self.rates_path, self.out, self.ce_path)
         with gzip.open(self.out / "units" / "u1" / "states.tsv.gz", "rt", encoding="utf-8") as handle:
             states = {row["alignment_id"]: row for row in csv.DictReader(handle, delimiter="\t")}
         self.assertEqual({key: row["hexose.pos.t"] for key, row in states.items()},
@@ -199,6 +229,9 @@ class AnnotateTest(unittest.TestCase):
         self.assertEqual(tags["2", "hexose.pos.t"]["grade"], "L3-SI")
         self.assertEqual(tags["1", "hexose.pos.t"]["grade"], "notice")
         self.assertIn("wrong 26 % of 1,124 spectra", tags["1", "hexose.pos.t"]["text"])
+        self.assertEqual((tags["2", "hexose.pos.t"]["ce"], tags["2", "hexose.pos.t"]["ce_unit"]), ("30", "NCE"))
+        self.assertEqual((tags["5", "pe.t"]["ce"], tags["5", "pe.t"]["ce_note"]), ("", "not recorded"))
+        self.assertEqual(tags["4", "nl.C6H10O5.pos"]["ce_note"], "not in the CE table")
         self.assertEqual(tags["5", "pe.t"]["grade"], "not_measured")
         self.assertEqual(tags["5", "pe.t"]["item"], "nl:141.0191;ion:142.0264")
         self.assertEqual(tags["5", "pe.t"]["fdr_background"], "0.0")
@@ -211,12 +244,18 @@ class AnnotateTest(unittest.TestCase):
 
     def test_new_rates_need_no_new_pass(self):
         annotate(self.rules_path, [self.unit], self.runs, [], self.out)
-        finalize(self.rules_path, self.rates_path, self.out)
+        finalize(self.rules_path, self.rates_path, self.out, self.ce_path)
         rate_file(self.rates_path, load_rules(self.rules_path),
-                  [rate("hexose.pos.t", "small", "predicted", 0.02, 100, 0.02, 50)])
-        finalize(self.rules_path, self.rates_path, self.out)
+                  [rate("hexose.pos.t", "small", "predicted", 0.02, 100)])
+        finalize(self.rules_path, self.rates_path, self.out, self.ce_path)
         self.assertEqual(next(row["grade"] for row in self.rows("tags.tsv")
                               if (row["alignment_id"], row["tag_id"]) == ("1", "hexose.pos.t")), "L3-SI")
+
+    def test_without_a_table_of_energies_no_tag_gets_the_name(self):
+        annotate(self.rules_path, [self.unit], self.runs, [], self.out)
+        self.assertEqual(finalize(self.rules_path, self.rates_path, self.out)["totals"]["tags_l3si"], 0)
+        self.assertEqual({row["grade_reason"] for row in self.rows("tags.tsv") if row["alignment_id"] == "2"
+                          and row["tag_id"] == "hexose.pos.t"}, {"no_ce"})
 
     def test_each_version_refuses_the_rule_file_of_the_other(self):
         with self.assertRaises(ValueError):
@@ -333,6 +372,36 @@ class RateTest(unittest.TestCase):
                                 np.array([10, 1, 1]))
         self.assertAlmostEqual(found[""], 10 / 12)
         self.assertAlmostEqual(found["_compound"], 1 / 3)
+
+    def test_a_condition_is_chosen_on_one_half_and_tested_on_the_other(self):
+        import numpy as np
+        from ce_condition import condition, halves
+        names = np.repeat([f"compound {i}" for i in range(200)], 2)
+        code, half = np.repeat(np.arange(200), 2), halves(names)
+        self.assertTrue(0.35 < half.mean() < 0.65 and (half[0::2] == half[1::2]).all())
+        ce = np.tile([20.0, 50.0], 200)
+        right = (ce > 45) | (code % 2 == 0)         # half of the tags are wrong at 20, none at 50
+        row = condition(right, ce, code, names, GRADE, self.tool.share)
+        self.assertEqual((row["ce_condition"], row["ce_min"], row["ce_max"], row["ce_result"]),
+                         (">= 25", 25, "", "yes"))
+        self.assertEqual((row["test_wrong"], row["test_n"], row["ce_splits"]), (0, (half == 1).sum() / 2, 1))
+        only_a = right & (half == 0) | (ce > 45) & (half == 0)
+        self.assertEqual(condition(only_a, ce, code, names, GRADE, self.tool.share)["ce_result"], "no")
+        few = condition(right[:40], ce[:40], code[:40], names[:40], GRADE, self.tool.share)
+        self.assertEqual(few["ce_result"], "few")
+        unknown = condition(right, np.full(400, np.nan), code, names, GRADE, self.tool.share)
+        self.assertEqual((unknown["with_ce_n"], unknown["ce_result"]), (0, "few"))
+
+    def test_energies_that_are_not_the_one_of_the_spectrum_stay_empty(self):
+        from spectrum_ce import used_energy
+        orbitrap, tof = ("Orbitrap/FT", "Q Exactive"), ("QTOF-type", "TripleTOF 6600")
+        self.assertEqual(used_energy("30", "30", "DDA", *orbitrap), (30.0, "NCE", ""))
+        self.assertEqual(used_energy("27.5", "27.5", "DDA", *orbitrap)[1], "NCE mean of steps")
+        self.assertEqual(used_energy("-42", "-42", "DDA", *tof), (42.0, "eV", ""))
+        self.assertEqual(used_energy("0", "0", "DDA", *tof), (None, "", "not recorded"))
+        self.assertIsNone(used_energy("15", "15", "DDA", "QTOF-type", "SHIMADZU LCMS-9030")[0])
+        self.assertIsNone(used_energy("10", "10;30", "DIA", *orbitrap)[0])
+        self.assertEqual(used_energy("10", "10;30", "DDA", *orbitrap)[0], 10.0)
 
     def test_ions_that_a_lipid_rule_demands_are_found(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -234,6 +234,8 @@ def main(argv=None) -> int:
         "l3si-annotate", help="Write every L3-SI V2 tag of the given units with its measured error rates and grade")
     l3si_annotate.add_argument("--rules", required=True, help="The local V2 rule file (JSON)")
     l3si_annotate.add_argument("--rates", required=True, help="Table of error rates measured with this rule file")
+    l3si_annotate.add_argument("--ce", help="Collision energy of each representative spectrum (tools/ws8_l3si/"
+                               "spectrum_ce.py); a spectrum without one never gets the name L3-SI")
     l3si_annotate.add_argument("--out", required=True, help="Run directory (never under the analysis root)")
     l3si_annotate.add_argument("--devset", help="As for l3si-tag; without units only the rates and grades are redone")
     l3si_annotate.add_argument("--units", nargs="*", default=[], help="<unit_key>=<MS-DIAL output dir> pairs")
@@ -329,6 +331,8 @@ def main(argv=None) -> int:
                 raise ValueError("--skip-done does not see new formulas; tag without it when formula runs are given")
             rules = load_rules(rules_path)
             require_v2(rules)
+            if args.ce and not Path(args.ce).is_file():
+                raise ValueError(f"no such table of collision energies: {args.ce}")
             Rates(rates_path, rules)   # refuse a foreign table before the long pass
             if args.devset or args.units:
                 units, _ = load_units(Path(args.devset) if args.devset else None, args.units)
@@ -346,7 +350,7 @@ def main(argv=None) -> int:
                 for result in annotate(rules_path, units, runs, alone, out, args.workers):
                     if result["status"] != "ok":
                         print(f"skipped {result['unit_key']}: {result['reason']}", file=sys.stderr)
-            summary = finalize(rules_path, rates_path, out)
+            summary = finalize(rules_path, rates_path, out, Path(args.ce) if args.ce else None)
         except (FileNotFoundError, ValueError) as error:
             parser.error(str(error))
         print(json.dumps({key: summary[key] for key in ("rules_version", "rules_sha256", "rates_sha256", "totals")},

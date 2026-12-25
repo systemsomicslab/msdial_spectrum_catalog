@@ -7,7 +7,8 @@ V1's matching, formula candidates, instrument classes and decoys, described from
 ## V2: every tag, with its error rates
 
 A tag that is wrong in 30 % of the cases still holds information, for a person and for machine learning. So V2
-suppresses nothing. The 90 % line only decides which tags are called `L3-SI`; the others are a `notice`.
+suppresses nothing. A tag is called `L3-SI` where more than 90 % of the tagged known spectra of that collision energy
+(CE) are right; the others are a `notice`.
 
 ### Two layers
 
@@ -17,7 +18,11 @@ suppresses nothing. The 90 % line only decides which tags are called `L3-SI`; th
   base peak.
 - **Motif tags**: the rule lists. V1's lists are unchanged and keep their ids. V2 brings back the mined lists that V1
   left out, the lipid lists, and, for a motif without a mined list, its pre-registered rule (`f0`: any of its literature
-  ions, gated by the formula). No rule or threshold was fitted for V2.
+  ions, gated by the formula). No rule or threshold was fitted for these lists.
+- **Lists per precursor type** (`<motif>.<pos|neg>.<type>.v3` and `.v3s`): `select_lists.py` tries literature ions, the
+  losses of one to four sugars, and pairs of them, for `[M+H]+`, `[M+Na]+`, `[M+NH4]+`, `[M-H]-`, formate and acetate
+  adducts apart. It counts on VS20, a public library, in two halves of the compounds. `.v3s` lists also allow for the
+  lower prevalence of a motif in biological samples (see below).
 
 `tools/ws8_l3si/motif-definitions.json` holds the structure definition (SMARTS) and the literature ions of each motif.
 `build_rules_v2.py` joins them with the local lists into the rule file, which also names the tags left out and why.
@@ -63,6 +68,48 @@ spectra for MS-FINDER, `known_states.py --msfinder-run` evaluates them as if the
 How to read the rates: all known spectra passed a library match, so they are cleaner than unknown ones and `missed` is
 probably too low for unknowns. `wrong` depends on how common the motif is; `fpr` does not.
 
+The rates depend on CE. `ce=<range>` rows hold them for CE up to 20, 20-30, 30-40, 40-50 and above 50.
+`missed_with_ion` counts only spectra with the motif where a peak lies at one of the listed ions or losses at least: the
+rest of `missed` is spectra that show none of them, which no rule over these ions can find.
+
+### Collision energy
+
+`spectrum_ce.py` reads the CE of every representative spectrum from the MS-DIAL alignment: the MS/MS scan of the spot's
+representative file, whose spectrum is the exported one. It is the number MS-DIAL stores, without its sign.
+
+| Files | Number |
+|---|---|
+| Orbitrap/FT | normalized energy (NCE); for stepped energies their mean |
+| SCIEX, Agilent, Bruker, Waters | eV |
+| Shimadzu LCMS-9030/9050 | the lower end of the ramp, not its middle: left empty |
+| several energies on one DIA window | which one the spectrum has is not certain: left empty |
+| 0 | not recorded: left empty |
+
+NCE and eV are not the same scale. One condition is given per tag, and the rates inside it are also given per instrument
+class (`range_right_by_class`).
+
+### The CE condition of a tag
+
+`ce_condition.py` looks for one condition per tag: any CE, CE <= X (20 to 45) or CE >= X (20 to 50), in steps of 5.
+
+1. The compounds are split in two halves. On half A the condition with the most right tags is taken among those where
+   more than `min_right` (0.9) of the tagged spectra are right.
+2. On half B it passes when more than 90 % are right again. `test_wrong`, its interval, `test_n` and `test_compounds`
+   are of half B alone.
+3. Both halves need `min_known` (30) tagged spectra of `min_compounds` (10) compounds; else the result is `few`.
+4. The choice and the test are repeated on 20 random splits. A condition that passes in fewer than `min_splits` (half)
+   of them is `unstable` and counts as failed.
+
+With 30 independent spectra a tag that is right in 80 % of the cases passes one test by chance in about 4 % of the
+draws, more when its spectra come from few compounds. The interval beside each test says how sure it is.
+
+### Prevalence
+
+The share of right tags falls with the share of spectra that hold the motif. Glycosides are far more common in a
+library than among the spectra of a biological sample, so an ion that is right in 90 % of the library spectra can be
+wrong in most of the sample's, at the same rate of false tags. `.v3s` lists are chosen with the wrong tags of the
+library weighted to the prevalence among the known spectra of the campaign. That number is taken from half A only.
+
 ### Grade
 
 | Spectrum | Numbers used |
@@ -71,36 +118,49 @@ probably too low for unknowns. `wrong` depends on how common the motif is; `fpr`
 | LBM2 lipid | `lipid`, same formula source |
 | unidentified | `small` with predicted formulas; no `L3-SI` when the `lipid` numbers are known and below the line |
 
-`L3-SI` needs at least `min_right` (0.9) with at least `min_known` (20) tagged known cases in every unit of
-`grade.units` (spectra and compounds). A lipid number does not count alone when the tag is circular. A measured tag
-below the line is a `notice`, and `not_measured` means too few known cases. The setting is part of the rule file.
+`L3-SI` needs all of: the CE condition passed; the CE of the spectrum is known and meets it; and, where `min_known` or
+more known spectra of the instrument class were tagged inside the condition, more than 90 % of them are right. Otherwise the
+tag is a `notice`, or `not_measured` with too few known cases, and `grade_reason` says why:
+
+| Reason | Meaning |
+|---|---|
+| `no_ce` | the condition passed, but the CE of this spectrum is not known |
+| `outside_ce_condition` | the CE of this spectrum does not meet it |
+| `below_line`, `unstable_ce_condition` | no condition passed |
+| `below_line_on_this_instrument` | it fails on this instrument class |
+| `below_line_for_lipids` | unidentified spectrum: the tag passes for small molecules but fails for lipids |
+| `ion_demanded_by_lipid_rule` | circular, and it does not pass for small molecules |
+
+The settings are part of the rule file.
 
 ### Running
 
 ```
 python tools/ws8_l3si/build_rules_v2.py --v1 <V1 rules> --mined <TSV> --lipid <folder> \
-    --lipid-names <JSON> --class-rules <TSV> --out <rules>
+    --lipid-names <JSON> --class-rules <TSV> [--new-lists <JSON of select_lists.py>] --out <rules>
+python tools/ws8_l3si/spectrum_ce.py --units <units.json> --reader <spotce.exe> --work <folder> --out <ce.tsv>
 python tools/ws8_l3si/known_states.py --rules <rules> --units <units.json> --out <states.parquet>
-python tools/ws8_l3si/measure_rates.py --rules <rules> --states <states.parquet> ... --out <rates.tsv>
-python -m msdial_spectrum_catalog.cli l3si-annotate --rules <rules> --rates <rates.tsv> --out <run dir> \
+python tools/ws8_l3si/measure_rates.py --rules <rules> --states <states.parquet> --ce <ce.tsv> ... --out <rates.tsv>
+python -m msdial_spectrum_catalog.cli l3si-annotate --rules <rules> --rates <rates.tsv> --ce <ce.tsv> --out <run dir> \
     --devset <units.json> [--msfinder-run <run dir> ...] [--msemblator-run <run dir> ...] [--workers N] [--skip-done]
 ```
 
-Without `--devset` and `--units`, `l3si-annotate` only applies a new table of rates to a finished run. A table that was
+Without `--devset` and `--units`, `l3si-annotate` only applies a new table of rates or CE to a finished run. Without
+`--ce` no tag gets the name. A table that was
 measured with another rule file is refused.
 
 | File | Holds |
 |---|---|
 | `units/<unit>/states.tsv.gz` | one row per spectrum, one column per tag, with the codes above |
-| `units/<unit>/tags.tsv` | one row per present tag: item, expected and observed m/z, error in mDa and ppm, relative intensity, formula source and rank, decoy numbers, rates, grade, reason and text |
+| `units/<unit>/tags.tsv` | one row per present tag: item, expected and observed m/z, error in mDa and ppm, relative intensity, formula source and rank, decoy numbers, CE, rates of that CE range (`rate_ce`; `all` where it has too few cases), CE condition and its test, grade, reason and text |
 | `units/<unit>/present.tsv`, `unit.json` | what the second pass reads |
 | `tag_dictionary.tsv` | one row per tag and ion mode: name, motifs, ions and losses, rule, tolerance, source, SMARTS, rates, counts of the run |
 | `tag_rates.tsv` | the full table of rates that was used |
 | `strata.tsv`, `summary.json` | decoy numbers per stratum (motif lists only), counts per tag and grade, tags left out |
 
-The text of a tag reads like "Hexose tag (wrong A % of N spectra, B % per compound, M compounds; missed C % of K)". Its numbers come
-from the table. Tables of absences are kept wide, because one row per spectrum and absent tag would be over a hundred
-million rows for the campaign.
+The text of a tag reads like "Hexose tag (CE 30-40: wrong A % of N spectra, M compounds; missed C % of K; right at CE >=
+X)". Its numbers come from the table. Tables of absences are kept wide, because one row per spectrum and absent
+tag would be over a hundred million rows for the campaign.
 
 ## V1
 

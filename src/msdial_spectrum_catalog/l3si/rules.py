@@ -19,7 +19,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .formula import Vector, parse_formula
+from .formula import ADDUCT_ATOMS, Vector, parse_formula
 
 SECOND_ITEM_MIN = 0.01
 ISOTOPE_SHIFTS = ((1.003355, "C"), (1.995796, "S"), (1.997050, "Cl"), (2.006710, "C"))
@@ -68,7 +68,7 @@ class RuleSet:
     decoy_shifts: tuple
     emission: dict
     lists: tuple
-    grade: dict = field(default_factory=dict)     # V2: when a tag counts as L3-SI (min_right, min_known, units)
+    grade: dict = field(default_factory=dict)     # V2: min_right, min_known, min_compounds, min_splits
     motifs: dict = field(default_factory=dict)    # V2: {motif: {name, short, smarts}}
     left_out: tuple = ()                          # V2: tags that have no rule, with the reason
 
@@ -119,10 +119,11 @@ def _parse_list(raw: dict) -> TagList:
         raise RuleFileError(f"{raw['list_id']}: a formula list needs mode pos or neg")
     if family == "formula" and raw.get("gate") not in ("K_A", "K1"):
         raise RuleFileError(f"{raw['list_id']}: a formula list needs gate K_A or K1")
-    allowed = {"[M+H]+", "[M-H]-"} | ({"[M+Na]+", "[M]+"} if raw.get("gate") == "K1" else set())
+    allowed = set(ADDUCT_ATOMS) if raw.get("gate") == "K1" else {"[M+H]+", "[M-H]-"}
     if family == "formula" and (not raw.get("adducts") or set(raw["adducts"]) - allowed):
         raise RuleFileError(f"{raw['list_id']}: formula lists take [M+H]+ or [M-H]- (the K rule bins on the "
-                            "protonated or deprotonated neutral mass); with gate K1 also [M+Na]+ and [M]+")
+                            "protonated or deprotonated neutral mass); with gate K1 also the other types of "
+                            "formula.ADDUCT_ATOMS")
     if raw.get("layer", "motif") not in ("motif", "signal"):
         raise RuleFileError(f"{raw['list_id']}: layer is motif or signal")
     if family == "mass" and not {"ion_da", "loss_da", "loss_ppm"} <= set(raw.get("windows", {})):
@@ -155,9 +156,8 @@ def load_rules(path: Path) -> RuleSet:
         if key not in emission:
             raise RuleFileError(f"emission.{key} is required")
     grade = dict(raw.get("grade", {}))
-    if grade and (not {"min_right", "min_known", "units"} <= set(grade)
-                  or not grade["units"] or set(grade["units"]) - {"spectrum", "compound"}):
-        raise RuleFileError("grade needs min_right, min_known and units (spectrum, compound or both)")
+    if grade and not {"min_right", "min_known", "min_compounds", "min_splits"} <= set(grade):
+        raise RuleFileError("grade needs min_right, min_known, min_compounds and min_splits")
     return RuleSet(version=raw["rules_version"], sha256=hashlib.sha256(data).hexdigest(),
                    formula_tolerance={k: (float(v["T_mda"]), float(v["R_ppm"]))
                                       for k, v in raw["formula_tolerance"].items()},

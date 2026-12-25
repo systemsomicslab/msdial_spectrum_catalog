@@ -2,6 +2,7 @@
 
 usage: python tools/ws8_l3si/measure_rates.py --rules <V2 rules> --states <known_states table> --class-rules <LBM2 rules TSV>
            --phase2 <phase2_results.tsv> --items <phase1b_items.tsv> --vs20 <table with the VS20 compound keys> --out <rates.tsv>
+           --ce <collision energies, spectrum_ce.py>
            [--predicted <known_states table with MS-FINDER formulas> --probability <pick_known's probability file>]
 
 For one tag and one motif, over the known spectra where the tag could be tested:
@@ -15,6 +16,10 @@ where the tag could not be tested is in none of them. The sets are never pooled:
 LBM2 lipids, `small_not_vs20` the strict matches of compounds that VS20 does not hold, `vs20` the out-of-fold results
 of the development library. Rows of kind `union` pool the lists of a motif with the single ions of its block: a sum of
 frozen tags, not a rule that was fitted.
+
+Rows with split `all` of the sets `small` and `lipid` also hold the CE condition of the tag (`ce_condition.py`) with its
+test on the other half of the compounds, the rates inside the condition (`range_*`) and per instrument class. Rows
+with split `ce=...` hold the rates of one range of CE.
 
 The interval is Wilson's, with N replaced by the effective N of the variance between compounds. `wrong` per compound is
 a ratio of two sums, so its interval comes from DRAWS bootstrap draws of compounds; where all or none are wrong a
@@ -38,8 +43,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "src"))
 
 from build_rules_v2 import hill, rows  # noqa: E402
+from ce_condition import condition, halves  # noqa: E402
 from motif_truth import MotifTruth  # noqa: E402
 from msdial_spectrum_catalog.l3si.formula import ion_mz, mass  # noqa: E402
+from msdial_spectrum_catalog.l3si.annotate import CE_BINS, ce_bin  # noqa: E402
 from msdial_spectrum_catalog.l3si.rules import load_rules  # noqa: E402
 
 Z = 1.959964
@@ -198,7 +205,7 @@ def modes_of(tag_list) -> list[str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("--rules", "--states", "--class-rules", "--phase2", "--items", "--vs20", "--out"):
+    for name in ("--rules", "--states", "--class-rules", "--phase2", "--items", "--vs20", "--ce", "--out"):
         parser.add_argument(name, required=True, type=Path)
     parser.add_argument("--predicted", type=Path)
     parser.add_argument("--probability", type=Path)
@@ -220,10 +227,35 @@ def main() -> None:
     splits = {f"acquisition={name}": (table.acquisition == name).to_numpy() for name in ("DDA", "DIA")}
     splits |= {f"instrument={name}": (table.instrument_class == name).to_numpy()
                for name in sorted(table.instrument_class.unique())}
+    key = ["unit_key", "alignment_id"]
+    energy = pd.read_csv(args.ce, sep="\t", usecols=[*key, "ce"]).set_index(key).ce.reindex(
+        pd.MultiIndex.from_frame(table[key])).to_numpy()
+    table["ce"] = energy
+    bins = np.array([ce_bin(None if np.isnan(value) else value) for value in energy])
+    ranges = {f"ce={name}": bins == name for name, _, _ in CE_BINS}
+    tested_on = table.instrument_class.to_numpy()
+    names = table["compound"].astype(str).to_numpy()
     class_rules = ClassRules(args.class_rules)
     ontology = table["ontology"].to_numpy()
     classes = {motif: set(pd.unique(ontology[lipid & holds[motif].to_numpy()])) for motif in truth.motifs}
     out = []
+
+    def of_condition(state, t, part, item_seen):
+        tagged = part & (state > 0)
+        row = condition(t[tagged], energy[tagged], compound[tagged], names[tagged], rules.grade, share)
+        if "ce_condition" in row:
+            inside = part & (state >= 0) & (energy >= row["ce_min"]) & (energy <= (row["ce_max"] or np.inf))
+            found = cell(state[inside], t[inside], compound[inside], fragments[inside])
+            row.update({f"range_{name}": found.get(name) for name in ("wrong", "wrong_n", "missed", "missed_n")})
+            hit = inside & (state > 0)
+            row["range_right_by_class"] = ";".join(
+                f"{name}={t[hit & (tested_on == name)].mean():.4f}/{(hit & (tested_on == name)).sum()}"
+                for name in np.unique(tested_on[hit]))
+        if item_seen is not None:
+            seen = part & (state >= 0) & t & item_seen
+            row["missed_with_ion"] = (state[seen] == 0).mean() if seen.any() else None
+            row["missed_with_ion_n"] = int(seen.sum())
+        return row
 
     def add(tag_id, kind, motif, mode, source, state, items):
         t = holds[motif].to_numpy()
@@ -237,7 +269,7 @@ def main() -> None:
                 extra = {"circular": ";".join(sorted(demanded)), "excluded_by_rule": ";".join(sorted(excluded))}
             parts = [("all", base)]
             if name != "small_not_vs20":
-                parts += [(label, base & part) for label, part in splits.items()]
+                parts += [(label, base & part) for label, part in (splits | ranges).items()]
             for label, part in parts:
                 row = cell(state[part], t[part], compound[part], fragments[part])
                 if label != "all" and row.get("wrong_n", 0) < MIN_SPLIT and row.get("missed_n", 0) < MIN_SPLIT:
@@ -246,6 +278,9 @@ def main() -> None:
                     tight = cell(np.where(state[part] == 2, 0, state[part]), t[part], compound[part], fragments[part])
                     row.update(wrong_tight=tight.get("wrong"), wrong_tight_n=tight.get("wrong_n"),
                                wrong_tight_compound=tight.get("wrong_compound"), missed_tight=tight.get("missed"))
+                if label == "all" and name != "small_not_vs20" and kind != "union":
+                    seen = table[f"item|{tag_id}"].to_numpy() if kind == "motif" else None
+                    row.update(of_condition(state, t, part, seen))
                 out.append({**head, "set": name, "split": label, **extra, **row})
 
     by_motif: dict = {}
@@ -307,7 +342,8 @@ def main() -> None:
                     "split": "all", "formula_source": "library", **found})
 
     if args.predicted:
-        out += predicted_rows(rules, table, holds, compound, fragments, sets, args)
+        chosen = {(row["tag_id"], row["motif"], row["set"]): row for row in out if row["split"] == "all"}
+        out += predicted_rows(rules, table, holds, compound, fragments, sets, args, chosen)
     result = pd.DataFrame(out)
     first = ["tag_id", "kind", "motif", "mode", "set", "formula_source", "split", "circular", "excluded_by_rule", "TP",
              "FP", "FN", "TN"]
@@ -325,15 +361,31 @@ def main() -> None:
     print(len(result), "rows")
 
 
-def predicted_rows(rules, table, holds, compound, fragments, sets, args) -> list[dict]:
+def predicted_condition(row, state, truth, compound, half, ce, weight, grade) -> dict:
+    """The CE condition chosen with library formulas, tested on the same half with the predicted ones."""
+    if "ce_condition" not in row:
+        return {"ce_result": row.get("ce_result", "")}
+    out = {name: row[name] for name in ("ce_condition", "ce_min", "ce_max", "ce_splits")}
+    inside = (half == 1) & (state > 0) & (ce >= row["ce_min"]) & (ce <= (row["ce_max"] or np.inf))
+    found = share((~truth[inside]).astype(float), compound[inside], weight[inside])
+    if not found:
+        return {**out, "ce_result": "few"}
+    enough = found["_n"] >= grade["min_known"] and found["_compound_n"] >= grade["min_compounds"]
+    result = "few" if not enough else "yes" if 1 - found[""] > grade["min_right"] else "no"
+    return {**out, "ce_result": row["ce_result"] if result == "yes" else result, "test_wrong": found[""],
+            "test_wrong_lo": found["_lo"], "test_wrong_hi": found["_hi"], "test_n": found["_n"],
+            "test_compounds": found["_compound_n"]}
+
+
+def predicted_rows(rules, table, holds, compound, fragments, sets, args, chosen) -> list[dict]:
     """The formula lists with MS-FINDER's formulas. A spectrum that no formula could make fire counts with weight 1;
     the drawn ones count with 1/probability."""
     drawn = pd.read_csv(args.probability, sep="\t").set_index(["unit_key", "alignment_id"]).probability
     predicted = pd.read_parquet(args.predicted).set_index(["unit_key", "alignment_id"])
     key = pd.MultiIndex.from_frame(table[["unit_key", "alignment_id"]])
     chance = drawn.reindex(key).to_numpy()
-    base = (table.adduct.isin(["[M+H]+", "[M-H]-"]) & (table.reference_adduct == table.adduct)
-            & (table.precursor_mz < 650)).to_numpy()
+    base = ((table.reference_adduct == table.adduct) & (table.precursor_mz < 650)).to_numpy()
+    half, ce = halves(table["compound"].astype(str).to_numpy()), table.ce.to_numpy()
     out = []
     for tag_list in rules.lists:
         if tag_list.layer != "motif" or tag_list.family != "formula":
@@ -347,7 +399,7 @@ def predicted_rows(rules, table, holds, compound, fragments, sets, args) -> list
         state[could] = -2
         state[run] = found[run].astype(int)
         weight = np.where(could, 1 / np.where(np.isnan(chance), 1, chance), 1.0)
-        mode = (table["mode"] == tag_list.mode).to_numpy() & base
+        mode = table.adduct.isin(tag_list.adducts).to_numpy() & base
         for motif in tag_list.motifs:
             t = holds[motif].to_numpy()
             for name, mask in sets.items():
@@ -358,6 +410,9 @@ def predicted_rows(rules, table, holds, compound, fragments, sets, args) -> list
                 n_tested = np.bincount(compound[whole], weights=state_now[whole] >= 0, minlength=compound.max() + 1)
                 row = cell(state[part], t[part], compound[part], fragments[part], weight[part],
                            np.maximum(1, n_tested)[compound[part]])
+                if (tag_list.list_id, motif, name) in chosen and name != "small_not_vs20":
+                    row.update(predicted_condition(chosen[tag_list.list_id, motif, name], state[part], t[part],
+                                                   compound[part], half[part], ce[part], weight[part], rules.grade))
                 tagged = state[part] > 0
                 row["drawn_TP"], row["drawn_FP"] = int((tagged & t[part]).sum()), int((tagged & ~t[part]).sum())
                 out.append({"tag_id": tag_list.list_id, "kind": "motif", "motif": motif, "mode": tag_list.mode,
