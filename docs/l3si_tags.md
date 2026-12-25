@@ -86,7 +86,8 @@ representative file, whose spectrum is the exported one. It is the number MS-DIA
 | 0 | not recorded: left empty |
 
 NCE and eV are not the same scale. One condition is given per tag, and the rates inside it are also given per instrument
-class (`range_right_by_class`).
+class (`range_right_by_class`). With predicted formulas a class with fewer than `min_known` drawn spectra keeps the
+value measured with library formulas.
 
 ### The CE condition of a tag
 
@@ -95,7 +96,10 @@ class (`range_right_by_class`).
 1. The compounds are split in two halves. On half A the condition with the most right tags is taken among those where
    more than `min_right` (0.9) of the tagged spectra are right.
 2. On half B it passes when more than 90 % are right again. `test_wrong`, its interval, `test_n` and `test_compounds`
-   are of half B alone.
+   are of half B alone. Half B is a clean test of the CE condition, not of the ions of the `.v3` and `.v3s` lists:
+   those were chosen on all compounds of VS20, and many compounds of half B are among them. The set `small_not_vs20`
+   holds the known compounds that VS20 does not, and is the clean test of the lists. It is smaller, so it does not
+   decide the name.
 3. Both halves need `min_known` (30) tagged spectra of `min_compounds` (10) compounds; else the result is `few`.
 4. The choice and the test are repeated on 500 random splits. A condition that passes in fewer than `min_splits` (half)
    of them is `unstable` and counts as failed.
@@ -147,12 +151,15 @@ tag is a `notice`, or `not_measured` with too few known cases, and `grade_reason
 
 | Reason | Meaning |
 |---|---|
-| `no_ce` | the condition passed, but the CE of this spectrum is not known |
+| `no_ce` | the condition passed, but the CE of this spectrum is not known; also when the condition is "any" |
 | `outside_ce_condition` | the CE of this spectrum does not meet it |
 | `below_line`, `unstable_ce_condition` | no condition passed |
 | `below_line_on_this_instrument` | it fails on this instrument class |
 | `below_line_for_lipids` | unidentified spectrum: the tag passes for small molecules but fails for lipids |
 | `ion_demanded_by_lipid_rule` | circular, and it does not pass for small molecules |
+
+A condition "any" was tested on spectra whose CE is known, so a spectrum without a CE gets no name from it either. This
+is a cautious choice: about 11 % of the representative spectra have no CE, and none of their tags is an `L3-SI`.
 
 The settings are part of the rule file.
 

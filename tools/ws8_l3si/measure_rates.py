@@ -379,20 +379,34 @@ def main() -> None:
     print(len(result), "rows")
 
 
-def predicted_condition(row, state, truth, compound, half, ce, weight, grade, by_compound=False) -> dict:
+def right_by_class(text: str, right, inside, tested_on, weight, least: int) -> str:
+    """`range_right_by_class` with the predicted formulas. A class with fewer than `least` drawn spectra keeps the
+    value measured with library formulas (`text`): a tag that is refused there with the true formula stays refused."""
+    found = dict(part.split("=") for part in (text or "").split(";") if part)
+    for name in np.unique(tested_on[inside]):
+        hit = inside & (tested_on == name)
+        if hit.sum() >= least:
+            found[name] = f"{weight[hit & right].sum() / weight[hit].sum():.4f}/{hit.sum()}"
+    return ";".join(f"{name}={found[name]}" for name in sorted(found))
+
+
+def predicted_condition(row, state, truth, compound, half, ce, weight, tested_on, grade, by_compound=False) -> dict:
     """The CE condition chosen with library formulas, tested on the same half with the predicted ones."""
     if by_compound:
         row = {key[5:]: value for key, value in row.items() if key.startswith("both_")}
         return {f"both_{key}": value for key, value in _predicted_condition(
-            row, state, truth, compound, half, ce, weight, grade, True).items()}
-    return _predicted_condition(row, state, truth, compound, half, ce, weight, grade, False)
+            row, state, truth, compound, half, ce, weight, tested_on, grade, True).items()}
+    return _predicted_condition(row, state, truth, compound, half, ce, weight, tested_on, grade, False)
 
 
-def _predicted_condition(row, state, truth, compound, half, ce, weight, grade, by_compound) -> dict:
+def _predicted_condition(row, state, truth, compound, half, ce, weight, tested_on, grade, by_compound) -> dict:
     if "ce_condition" not in row:
         return {"ce_result": row.get("ce_result", "")}
     out = {name: row[name] for name in ("ce_condition", "ce_min", "ce_max", "ce_splits")}
-    tested = (half == 1) & (state >= 0) & (ce >= row["ce_min"]) & (ce <= (row["ce_max"] or np.inf))
+    within = (state >= 0) & (ce >= row["ce_min"]) & (ce <= (row["ce_max"] or np.inf))
+    out["range_right_by_class"] = right_by_class(row.get("range_right_by_class", ""), truth, within & (state > 0),
+                                                 tested_on, weight, grade["min_known"])
+    tested = (half == 1) & within
     inside = tested & (state > 0)
     found = share((~truth[inside]).astype(float), compound[inside], weight[inside])
     if not found:
@@ -416,6 +430,7 @@ def predicted_rows(rules, table, holds, compound, fragments, sets, args, chosen)
     chance = drawn.reindex(key).to_numpy()
     base = ((table.reference_adduct == table.adduct) & (table.precursor_mz < 650)).to_numpy()
     half, ce = halves(table["compound"].astype(str).to_numpy()), table.ce.to_numpy()
+    tested_on = table.instrument_class.to_numpy()
     out = []
     for tag_list in rules.lists:
         if tag_list.layer != "motif" or tag_list.family != "formula":
@@ -444,7 +459,7 @@ def predicted_rows(rules, table, holds, compound, fragments, sets, args, chosen)
                     for by_compound in (False, True):
                         row.update(predicted_condition(chosen[tag_list.list_id, motif, name], state[part], t[part],
                                                        compound[part], half[part], ce[part], weight[part],
-                                                       rules.grade, by_compound))
+                                                       tested_on[part], rules.grade, by_compound))
                 tagged = state[part] > 0
                 row["drawn_TP"], row["drawn_FP"] = int((tagged & t[part]).sum()), int((tagged & ~t[part]).sum())
                 out.append({"tag_id": tag_list.list_id, "kind": "motif", "motif": motif, "mode": tag_list.mode,

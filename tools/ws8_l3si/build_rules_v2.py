@@ -69,6 +69,7 @@ def main() -> None:
     for name in ("--v1", "--mined", "--lipid", "--lipid-names", "--class-rules", "--out"):
         parser.add_argument(name, required=True, type=Path)
     parser.add_argument("--new-lists", type=Path)
+    parser.add_argument("--lipid-table", default="lists.tsv", help="name of the list table in each folder of --lipid")
     args = parser.parse_args()
     definitions = json.loads((HERE / "motif-definitions.json").read_text(encoding="utf-8"))
     motifs = definitions["motifs"]
@@ -112,7 +113,7 @@ def main() -> None:
     for name, tag in json.loads(args.lipid_names.read_text(encoding="utf-8")).items():
         if any(item["list_id"] == f"{name}.v1" for item in lists):
             continue
-        path = args.lipid / name / "lists.local-ztscan.tsv"
+        path = args.lipid / name / args.lipid_table
         table = {(row["population"], float(row["target"])): row["list"] for row in rows(path)} if path.exists() else {}
         chosen = next((key for key in (("claimA", 0.9), ("claimA", 0.8), ("claimB", 0.9), ("claimB", 0.8))
                        if table.get(key)), None)

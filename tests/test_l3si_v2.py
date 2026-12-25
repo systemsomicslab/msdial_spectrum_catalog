@@ -321,6 +321,25 @@ class RateTest(unittest.TestCase):
         import measure_rates
         self.tool = measure_rates
 
+    def test_predicted_rows_keep_the_check_per_instrument_class(self):
+        import numpy as np
+        n = 200
+        row = {"ce_result": "yes", "ce_condition": "any", "ce_min": 0.0, "ce_max": "", "ce_splits": 1.0,
+               "range_right_by_class": "Orbitrap/FT=0.9900/900;QTOF-type=0.7000/60;other=0.5000/40"}
+        row |= {f"both_{key}": value for key, value in row.items()}
+        tested_on = np.array(["Orbitrap/FT"] * 160 + ["QTOF-type"] * 40, dtype=object)
+        truth = np.ones(n, dtype=bool)
+        truth[160:168] = False          # 8 wrong ones of weight 1 among 32 right ones of weight 2: 64 / 72
+        weight = np.where(np.arange(n) < 168, 1.0, 2.0)
+        for by_compound, first in ((False, ""), (True, "both_")):
+            found = self.tool.predicted_condition(row, np.ones(n, dtype=int), truth, np.arange(n) // 4,
+                                                  np.arange(n) // 4 % 2, np.full(n, 30.0), weight, tested_on,
+                                                  GRADE, by_compound)
+            self.assertEqual(found[first + "range_right_by_class"],
+                             "Orbitrap/FT=1.0000/160;QTOF-type=0.8889/40;other=0.5000/40")
+        few = self.tool.right_by_class(row["range_right_by_class"], truth, np.arange(n) >= 180, tested_on, weight, 30)
+        self.assertEqual(few, "Orbitrap/FT=0.9900/900;QTOF-type=0.7000/60;other=0.5000/40")
+
     def test_shares_per_spectrum_and_per_compound(self):
         import numpy as np
         hit = np.array([1.0] * 8 + [0.0] * 2)          # compound 0: 8 spectra, all wrong; 1 and 2: right

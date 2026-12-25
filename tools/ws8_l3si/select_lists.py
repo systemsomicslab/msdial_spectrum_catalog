@@ -11,7 +11,9 @@ takes them one by one, most newly found spectra first, until the next would add 
 The share of right tags falls with the share of spectra that hold the motif, and a library holds far more glycosides
 than a biological sample. `.v3s` lists ask for 90 % after the library's wrong tags are weighted to the prevalence among
 the known spectra of the campaign; only half A of the compounds (`ce_condition.halves`) gives that number, and nothing
-else is read from the campaign. So half B tests both lists and their CE condition.
+else is read from the campaign. The ions themselves were chosen on all compounds of the library, so half B is a clean
+test of the CE condition but not of the lists: many of its compounds are in the library. The compounds that the library
+does not hold (`small_not_vs20` in the rates) are.
 The output holds rules made on public spectra, but the known table is private: keep both local.
 """
 
@@ -23,7 +25,6 @@ import dataclasses
 import itertools
 import json
 import sys
-import zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -223,7 +224,7 @@ def main() -> None:
     known = pd.read_parquet(args.known, columns=["tier", "adduct", "compound", "smiles"])
     known = known[(known.tier != "LBM2").to_numpy() & (halves(known.compound.to_numpy()) == 0)]
     in_library, in_known = holds(library.smiles, truth), holds(known.smiles, truth)
-    half = np.array([zlib.crc32(f"v3{name}".encode()) % 2 for name in library.compound])
+    half = halves(library.compound.to_numpy())
     compound = pd.factorize(library.compound)[0]
     out = []
     for motif, group in sorted(tried):
