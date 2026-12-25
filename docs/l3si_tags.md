@@ -103,6 +103,9 @@ class (`range_right_by_class`).
 With 30 independent spectra a tag that is right in 80 % of the cases passes one test by chance in about 4 % of the
 draws, more when its spectra come from few compounds. The interval beside each test says how sure it is.
 
+A condition describes the known spectra; it does not prove an effect of the energy. Where one compound was measured at one
+energy only, its wrong tags look like an effect of that energy. Look at the compounds before reading chemistry into X.
+
 ### Prevalence
 
 The share of right tags falls with the share of spectra that hold the motif. Glycosides are far more common in a
