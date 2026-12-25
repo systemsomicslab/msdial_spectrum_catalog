@@ -39,8 +39,11 @@ The rule file and every table made from private libraries stay on the machine.
 `measure_rates.py` counts all known spectra where a tag could be tested, not only the tagged ones:
 
 - `wrong` = FP / (TP + FP), `fpr` = FP / (FP + TN), `missed` = FN / (TP + FN);
-- per spectrum and per compound (InChIKey first block, equal weight), with N and a 95 % interval that allows for
-  repeated spectra of one compound;
+- per spectrum and per compound (InChIKey first block), with N and a 95 % interval that allows for repeated spectra of
+  one compound;
+- per compound means: draw a compound, then one of its spectra where the tag could be tested. A compound that is tagged
+  in 1 of 100 spectra adds 0.01, not 1, to `wrong` as to the other two rates. `right_compounds` and `wrong_compounds`
+  count the compounds tagged at least once. The interval of `wrong` per compound is a bootstrap over compounds;
 - in sets that are never pooled: `small` (strict library matches), `lipid` (LBM2), `small_not_vs20` (compounds that the
   development library does not hold) and `vs20` (its out-of-fold results);
 - split by DDA/DIA and by instrument class where at least 20 cases exist;
@@ -95,7 +98,7 @@ measured with another rule file is refused.
 | `tag_rates.tsv` | the full table of rates that was used |
 | `strata.tsv`, `summary.json` | decoy numbers per stratum (motif lists only), counts per tag and grade, tags left out |
 
-The text of a tag reads like "Hexose tag (wrong A % of N spectra, B % of M compounds; missed C % of K)". Its numbers come
+The text of a tag reads like "Hexose tag (wrong A % of N spectra, B % per compound, M compounds; missed C % of K)". Its numbers come
 from the table. Tables of absences are kept wide, because one row per spectrum and absent tag would be over a hundred
 million rows for the campaign.
 

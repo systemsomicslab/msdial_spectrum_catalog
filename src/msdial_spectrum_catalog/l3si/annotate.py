@@ -240,13 +240,14 @@ def _percent(row: dict, name: str, unit: str = "") -> str:
 
 
 def tag_text(tag_list: TagList, short: str, row: dict | None) -> str:
-    """Such as "Hexose tag (wrong 18 % of 512 spectra, 24 % of 180 compounds; missed 83 % of 2,447)"."""
+    """Such as "Hexose tag (wrong 18 % of 512 spectra, 12 % per compound, 180 compounds; missed 83 % of 2,447)"."""
     name = f"{short} tag" if tag_list.layer == "motif" else f"{tag_list.name}, {short.lower()}"
     parts = []
     if row and row.get("wrong"):
         parts.append(f"wrong {_percent(row, 'wrong', ' spectra')}")
         if row.get("wrong_compound"):
-            parts[0] += f", {_percent(row, 'wrong_compound', ' compounds')}"
+            share, compounds = 100 * float(row["wrong_compound"]), int(float(row["wrong_compound_n"]))
+            parts[0] += f", {share:.0f} % per compound, {compounds:,} compounds"
     if row and row.get("missed"):
         parts.append(f"missed {_percent(row, 'missed')}")
     return f"{name} ({'; '.join(parts) if parts else 'no known cases'})"

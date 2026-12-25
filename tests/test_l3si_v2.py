@@ -145,7 +145,8 @@ class GradeTest(RuleTestCase):
     def test_text_reads_the_numbers_of_the_table(self):
         row = {key: str(value) for key, value in rate("hexose.pos.t", "small", "library", 0.26, 1124, 0.43, 511).items()}
         self.assertEqual(tag_text(self.rules.lists[0], "Hexose", row),
-                         "Hexose tag (wrong 26 % of 1,124 spectra, 43 % of 511 compounds; missed 63 % of 2,900)")
+                         "Hexose tag (wrong 26 % of 1,124 spectra, 43 % per compound, 511 compounds; "
+                         "missed 63 % of 2,900)")
         self.assertEqual(tag_text(self.rules.lists[0], "Hexose", None), "Hexose tag (no known cases)")
 
     def test_rates_of_another_rule_file_are_refused(self):
@@ -284,6 +285,36 @@ class RateTest(unittest.TestCase):
         self.assertEqual((row["wrong"], row["fpr"], row["missed"]), (0.5, 0.5, 0.5))
         self.assertAlmostEqual(row["below_scan_share"], 1 / 3)
         self.assertAlmostEqual(row["missed_with_below_scan"], 2 / 3)
+
+    def test_a_rarely_tagged_compound_is_no_full_vote(self):
+        import numpy as np
+        # compound 0 holds the motif, 2 of 2 spectra tagged; compound 1 does not, 1 of 100 tagged
+        compound = np.array([0] * 2 + [1] * 100)
+        state = np.array([1, 1, 1] + [0] * 99)
+        row = self.tool.cell(state, compound == 0, compound, np.full(102, 10))
+        self.assertAlmostEqual(row["wrong"], 1 / 3)
+        self.assertAlmostEqual(row["wrong_compound"], 0.01 / 1.01)
+        self.assertAlmostEqual(row["fpr_compound"], 0.01)
+        self.assertEqual((row["right_compounds"], row["wrong_compounds"], row["wrong_compound_n"]), (1, 1, 2))
+        # drawn: only the tagged spectra of compound 1 and one other, which stands for 99
+        drawn = np.array([0, 1, 2, 3])
+        found = self.tool.cell(state[drawn], (compound == 0)[drawn], compound[drawn], np.full(4, 10),
+                               np.array([1.0, 1.0, 1.0, 99.0]), np.array([2, 2, 100, 100]))
+        self.assertAlmostEqual(found["wrong_compound"], row["wrong_compound"])
+        self.assertAlmostEqual(found["fpr_compound"], row["fpr_compound"])
+
+    def test_the_interval_of_the_compound_share(self):
+        import numpy as np
+        compound = np.repeat(np.arange(60), 5)
+        tagged = np.ones(300, bool)
+        size = np.full(300, 5)
+        mixed = self.tool.wrong_per_compound(tagged, compound >= 12, compound, size)
+        self.assertAlmostEqual(mixed["wrong_compound"], 0.2)
+        self.assertTrue(0.08 < mixed["wrong_compound_lo"] < 0.14 and 0.26 < mixed["wrong_compound_hi"] < 0.33)
+        none = self.tool.wrong_per_compound(tagged, compound >= 0, compound, size)
+        self.assertEqual((none["wrong_compound"], none["wrong_compound_lo"]), (0.0, 0.0))
+        self.assertAlmostEqual(none["wrong_compound_hi"], self.tool.wilson(0.0, 60)[1])
+        self.assertEqual(self.tool.wrong_per_compound(~tagged, compound >= 0, compound, size), {})
 
     def test_a_union_counts_only_spectra_that_every_member_takes(self):
         import numpy as np

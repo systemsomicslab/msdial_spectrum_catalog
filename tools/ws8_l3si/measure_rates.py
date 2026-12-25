@@ -8,13 +8,17 @@ For one tag and one motif, over the known spectra where the tag could be tested:
   wrong  = FP / (TP + FP)   share of the tagged spectra whose compound does not hold the motif
   fpr    = FP / (FP + TN)   share of the spectra without the motif that were tagged
   missed = FN / (TP + FN)   share of the spectra with the motif that were not tagged
-each per spectrum and per compound (InChIKey first block, equal weight), with N and a 95 % interval. A spectrum where
-the tag could not be tested is in none of them. The sets are never pooled: `small` strict library matches, `lipid`
+each per spectrum and per compound (InChIKey first block), with N and a 95 % interval. Per compound means: draw a
+compound, then one of its spectra where the tag could be tested. So a compound that is tagged in 1 of 100 spectra adds
+0.01 to FP or TP, not 1. `right_compounds` and `wrong_compounds` count the compounds tagged at least once. A spectrum
+where the tag could not be tested is in none of them. The sets are never pooled: `small` strict library matches, `lipid`
 LBM2 lipids, `small_not_vs20` the strict matches of compounds that VS20 does not hold, `vs20` the out-of-fold results
 of the development library. Rows of kind `union` pool the lists of a motif with the single ions of its block: a sum of
 frozen tags, not a rule that was fitted.
 
-The interval is Wilson's, with N replaced by the effective N of the variance between compounds.
+The interval is Wilson's, with N replaced by the effective N of the variance between compounds. `wrong` per compound is
+a ratio of two sums, so its interval comes from DRAWS bootstrap draws of compounds; where all or none are wrong a
+bootstrap has no width, and Wilson's interval with the effective number of compounds is used.
 The table is made from private libraries: it stays on the machine.
 """
 
@@ -43,6 +47,7 @@ MIN_PEAKS = 5
 RATES = ("wrong", "fpr", "missed")
 DEMANDED = re.compile(r"^(required|any_of|k_of_n|class_or_chain|chain_gate)")
 MIN_SPLIT = 20
+DRAWS = 1000
 
 
 def wilson(p: float, n: float) -> tuple[float, float]:
@@ -83,6 +88,33 @@ def share(hit: np.ndarray, compound: np.ndarray, weight: np.ndarray | None = Non
             "_compound_hi": high_c}
 
 
+def wrong_per_compound(tagged, truth, compound, size, weight=None) -> dict:
+    """FP / (TP + FP) when every compound has the same weight. size: spectra of the compound where the tag could be
+    tested; a tagged spectrum adds weight/size, so a compound adds the share of its spectra that are tagged."""
+    if not tagged.any():
+        return {}
+    _, code = np.unique(compound[tagged], return_inverse=True)
+    each = (np.ones(len(tagged)) if weight is None else weight)[tagged] / size[tagged]
+    wrong = ~truth[tagged]
+    total = np.bincount(code, weights=each)
+    false = np.bincount(code, weights=each * wrong)
+    value = false.sum() / total.sum()
+    if wrong.all() or not wrong.any():
+        low, high = wilson(float(wrong.all()), total.sum() ** 2 / (total ** 2).sum())
+        value = float(wrong.all())
+    else:   # Poisson counts instead of multinomial ones: untagged compounds add nothing and need not be drawn
+        rng = np.random.default_rng(0)
+        shares = []
+        for _ in range(DRAWS // 100):
+            times = rng.poisson(1.0, (100, len(total)))
+            below = times @ total
+            shares.append((times @ false)[below > 0] / below[below > 0])
+        low, high = np.quantile(np.concatenate(shares), (0.025, 0.975))
+    return {"wrong_compound": value, "wrong_compound_n": len(total), "wrong_compound_lo": float(low),
+            "wrong_compound_hi": float(high), "right_compounds": int((false < total).sum()),
+            "wrong_compounds": int((false > 0).sum())}
+
+
 def union_state(states: np.ndarray) -> np.ndarray:
     """State of "any member" from states[member, spectrum]. Only spectra that every member takes count (precursor type,
     formula, readable peaks); otherwise a member open to more precursor types would change the spectra counted, and the
@@ -91,9 +123,9 @@ def union_state(states: np.ndarray) -> np.ndarray:
     return np.where(refused < 0, refused, np.where((states > 0).any(axis=0), 1, states.max(axis=0)))
 
 
-def cell(state, truth, compound, fragments, weight=None, tagged_size=None, true_size=None) -> dict:
+def cell(state, truth, compound, fragments, weight=None, size=None) -> dict:
     """One row of numbers. state: code per spectrum (> 0 tagged, 0 not tagged, < 0 not testable). For drawn spectra,
-    the sizes are how many tagged and how many testable spectra their compound has in the whole set."""
+    size is how many testable spectra their compound has in the whole set."""
     tested = state >= 0
     s, t, c = state[tested] > 0, truth[tested], compound[tested]
     w = None if weight is None else weight[tested]
@@ -106,11 +138,11 @@ def cell(state, truth, compound, fragments, weight=None, tagged_size=None, true_
         return int(mask.sum()) if w is None else round(float(w[mask].sum()), 1)
 
     row = {"TP": count(s & t), "FP": count(s & ~t), "FN": count(~s & t), "TN": count(~s & ~t)}
-    for name, hit, base, size in (("wrong", ~t, s, tagged_size), ("fpr", s, ~t, true_size),
-                                  ("missed", ~s, t, true_size)):
-        size = None if size is None else size[tested][base]
+    whole_size = np.bincount(c, minlength=1)[c] if size is None else size[tested]
+    for name, hit, base in (("wrong", ~t, s), ("fpr", s, ~t), ("missed", ~s, t)):
         row.update({name + key: value
-                    for key, value in share(hit[base].astype(float), c[base], part(base), size).items()})
+                    for key, value in share(hit[base].astype(float), c[base], part(base), whole_size[base]).items()})
+    row.update(wrong_per_compound(s, t, c, whole_size, w))
     rich = t & (f >= MIN_PEAKS)
     found = share((~s[rich]).astype(float), c[rich], part(rich))
     row.update({"missed_rich": found.get(""), "missed_rich_n": found.get("_n")})
@@ -288,7 +320,7 @@ def main() -> None:
     result.attrs = {}
     with args.out.open("w", encoding="utf-8", newline="") as handle:
         handle.write(f"# rules_sha256={rules.sha256}\n")
-        result.to_csv(handle, sep="\t", index=False, float_format="%.4f", quoting=csv.QUOTE_MINIMAL,
+        result.to_csv(handle, sep="\t", index=False, float_format="%.8f", quoting=csv.QUOTE_MINIMAL,
                       lineterminator="\n")
     print(len(result), "rows")
 
@@ -320,13 +352,12 @@ def predicted_rows(rules, table, holds, compound, fragments, sets, args) -> list
             t = holds[motif].to_numpy()
             for name, mask in sets.items():
                 part = mask & mode & (~could | run)
-                # sizes in the whole set: of the tagged spectra, an undrawn one is taken as with the library formula
+                # testable spectra of a compound in the whole set: an undrawn one is taken as with the library formula
                 whole = mask & mode
                 state_now = np.where(could & ~run, library, state)
-                n_tagged = np.bincount(compound[whole], weights=state_now[whole] > 0, minlength=compound.max() + 1)
                 n_tested = np.bincount(compound[whole], weights=state_now[whole] >= 0, minlength=compound.max() + 1)
                 row = cell(state[part], t[part], compound[part], fragments[part], weight[part],
-                           np.maximum(1, n_tagged)[compound[part]], np.maximum(1, n_tested)[compound[part]])
+                           np.maximum(1, n_tested)[compound[part]])
                 tagged = state[part] > 0
                 row["drawn_TP"], row["drawn_FP"] = int((tagged & t[part]).sum()), int((tagged & ~t[part]).sum())
                 out.append({"tag_id": tag_list.list_id, "kind": "motif", "motif": motif, "mode": tag_list.mode,
