@@ -51,7 +51,7 @@ The rule file and every table made from private libraries stay on the machine.
 
 `circular` names the lipid classes whose LBM2 rule demands an ion of the tag. Those lipids were named with that ion, so
 their numbers look better than they are. `union.<motif>.<mode>` rows count "any list or single ion of the motif". They
-are sums of frozen tags, not fitted rules.
+are sums of frozen tags, not fitted rules, and count only spectra whose precursor type every member takes.
 
 For lists under a formula gate the numbers with the library formula are the best case. `pick_known.py` draws known
 spectra for MS-FINDER, `known_states.py --msfinder-run` evaluates them as if they were unknown, and

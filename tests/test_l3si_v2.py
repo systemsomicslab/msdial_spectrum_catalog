@@ -285,6 +285,11 @@ class RateTest(unittest.TestCase):
         self.assertAlmostEqual(row["below_scan_share"], 1 / 3)
         self.assertAlmostEqual(row["missed_with_below_scan"], 2 / 3)
 
+    def test_a_union_counts_only_spectra_that_every_member_takes(self):
+        import numpy as np
+        members = np.array([[1, 0, 1, -3, -3, 0], [0, 0, -1, 0, -3, -2]])
+        self.assertEqual(self.tool.union_state(members).tolist(), [1, 0, -1, 0, -3, -2])
+
     def test_drawn_spectra_are_weighted_back(self):
         import numpy as np
         hit, weight = np.array([1.0, 0.0]), np.array([9.0, 1.0])

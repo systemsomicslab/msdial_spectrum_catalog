@@ -83,6 +83,14 @@ def share(hit: np.ndarray, compound: np.ndarray, weight: np.ndarray | None = Non
             "_compound_hi": high_c}
 
 
+def union_state(states: np.ndarray) -> np.ndarray:
+    """State of "any member" from states[member, spectrum]. Only spectra that every member takes count (precursor type,
+    formula, readable peaks); otherwise a member open to more precursor types would change the spectra counted, and the
+    sum could miss more than one of its parts. Of members below the scan start (-3) the others decide."""
+    refused = np.where((states < 0) & (states != -3), states, 0).min(axis=0)
+    return np.where(refused < 0, refused, np.where((states > 0).any(axis=0), 1, states.max(axis=0)))
+
+
 def cell(state, truth, compound, fragments, weight=None, tagged_size=None, true_size=None) -> dict:
     """One row of numbers. state: code per spectrum (> 0 tagged, 0 not tagged, < 0 not testable). For drawn spectra,
     the sizes are how many tagged and how many testable spectra their compound has in the whole set."""
@@ -221,8 +229,7 @@ def main() -> None:
     for (motif, mode), members in by_motif.items():
         if len(members) < 2:
             continue
-        states = np.stack([state for _, state, _ in members])
-        pooled = np.where((states > 0).any(axis=0), 1, states.max(axis=0))   # no member testable: a negative code
+        pooled = union_state(np.stack([state for _, state, _ in members]))
         add(f"union.{motif}.{mode}", "union", motif, mode,
             "library" if any(tag_list.family == "formula" for tag_list, _, _ in members) else "none", pooled,
             [item for _, _, items in members for item in items])
