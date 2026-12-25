@@ -50,7 +50,8 @@ SUGARS = {"H": ("C6H10O5", "hexose"), "D": ("C6H10O4", "deoxyhexose"), "P": ("C5
           "U": ("C6H8O6", "hexuronide")}
 MOST = {"H": 4, "D": 2, "P": 2, "U": 1}
 WITH = ((), ("H2O",), ("C2H2O",), ("C3H2O3",), ("H2O", "C2H2O"), ("H2O", "C3H2O3"))   # water, acetyl, malonyl
-LEFT_OUT = ("glycerophosphoglycerol",)
+LEFT_OUT = ("glycerophosphoglycerol", "any_sulfur")   # any_sulfur follows from the formula: it has a list without one
+ALL_SUGARS = ("glycosyl_any", "polyol")
 MIN_RIGHT, MIN_SPECTRA, MIN_COMPOUNDS, MIN_GAIN, MIN_TRUE = 0.90, 15, 5, 0.003, 20
 
 
@@ -86,16 +87,16 @@ def pool(definitions: dict, literature: dict) -> dict:
                 for extra in WITH:
                     if n > 2 and extra not in ((), ("H2O",)):
                         continue
-                    for motif in sorted({SUGARS[s][1] for s in sugars} | {"glycosyl_any"}):
+                    for motif in sorted({SUGARS[s][1] for s in sugars} | set(ALL_SUGARS)):
                         put(motif, group, "nl", add(*(SUGARS[s][0] for s in sugars), *extra), n == 1)
         for table in (ions[mode], ions["sodiated"] if group == "pos.Na" else {}):
             for motif, formulas in table.items():
                 for formula in formulas:
-                    put(motif, group, "pi", formula)
-                    put("glycosyl_any", group, "pi", formula)
+                    for name in (motif, *ALL_SUGARS):
+                        put(name, group, "pi", formula)
         for formula in literature["cross_ring_losses"]:
-            put("hexose", group, "nl", formula)
-            put("glycosyl_any", group, "nl", formula)
+            for name in ("hexose", *ALL_SUGARS):
+                put(name, group, "nl", formula)
     for motif, definition in definitions.items():
         for group, part in itertools.product(GROUPS, ("block", "support")):
             for item in definition.get(part, {}).get(group[:3], []):

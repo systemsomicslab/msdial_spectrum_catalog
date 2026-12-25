@@ -1,5 +1,5 @@
 {
-  "comment": "Ions and losses that select_lists.py tries for each motif and precursor type, beside those of motif-definitions.json and the sugar losses it builds. pi: product-ion formula, nl: neutral-loss formula (without the adduct's own atoms). Fragments described in the literature and their direct variants (one water more or less, two sugars instead of one), written down before any count.",
+  "comment": "Ions and losses that select_lists.py tries for each motif and precursor type, beside those of motif-definitions.json and the sugar losses it builds. pi: product-ion formula, nl: neutral-loss formula (without the adduct's own atoms). Fragments described in the literature and their direct variants (one water more or less, two sugars instead of one), written down before any count, except the wide motifs sulfur_oxide, purine and polyol and the positive ions of p_oxyacid: they were added after the wrong compounds of the narrower lists had been looked at, in the half of the known compounds that does not test the lists.",
   "references": {
     "flavonoid glycosides, sugar losses and Y/Z ions": "10.1002/jms.585",
     "conjugates: glucosides, malonylglucosides, glucuronides, sulfates": "10.1016/j.chroma.2004.08.165",
@@ -88,6 +88,25 @@
     },
     "sphingoid_base": {
       "pos.H": ["pi:C18H34N", "pi:C18H36NO", "pi:C17H34N", "pi:C18H36N", "pi:C18H38NO", "pi:C18H32N"]
+    },
+    "p_oxyacid": {
+      "pos.H": ["nl:H3O4P", "nl:HO3P", "nl:C2H8NO4P", "nl:C3H9O6P", "nl:C3H7O5P", "nl:C3H12NO6P", "nl:C3H8NO6P", "nl:C6H13O9P", "nl:C6H16NO9P", "pi:H4O4P", "pi:H2O3P", "pi:C5H15NO4P", "pi:C2H9NO4P", "pi:C5H8O6P", "pi:C5H10O7P", "pi:C6H12O8P", "pi:C10H15N5O7P", "pi:C9H15N3O8P"],
+      "pos.Na": ["nl:H3O4P", "nl:HO3P", "nl:C3H9N", "nl:C5H14NO4P", "nl:C2H5N", "nl:C2H8NO4P", "pi:H3O4PNa", "pi:C2H5O4PNa", "pi:H2O3PNa"],
+      "pos.NH4": ["nl:H3O4P", "nl:C3H9O6P", "nl:C6H13O9P", "nl:C3H7O5P"]
+    },
+    "sulfur_oxide": {
+      "neg.H": ["pi:HO4S", "pi:O3S", "nl:O3S", "pi:O4S", "pi:HO3S", "nl:O2S", "pi:O2S", "pi:H2NO2S", "pi:CH3O2S"],
+      "pos.H": ["nl:O3S", "nl:H2O4S", "nl:H2O3S", "nl:O2S", "nl:H2O2S", "nl:H3NO2S", "nl:CH4O2S"]
+    },
+    "purine": {
+      "pos.H": ["pi:C5H6N5", "pi:C5H6N5O", "pi:C5H5N4O", "pi:C5H5N4O2", "pi:C5H3N4", "pi:C5H3N4O", "pi:C4H4N3"],
+      "neg.H": ["pi:C5H4N5", "pi:C5H4N5O", "pi:C5H3N4O", "pi:C5H3N4O2"]
+    },
+    "polyol": {
+      "pos.H": ["nl:C8H13NO5", "nl:C8H15NO6", "pi:C8H14NO5", "pi:C8H12NO4", "pi:C7H8NO2", "nl:C11H17NO8"],
+      "pos.Na": ["nl:C8H13NO5", "nl:C11H17NO8"],
+      "pos.NH4": ["nl:C8H13NO5"],
+      "neg.H": ["nl:C8H13NO5", "nl:C11H17NO8", "pi:C11H16NO8", "nl:C4H8O4", "nl:C3H6O3"]
     }
   }
 }

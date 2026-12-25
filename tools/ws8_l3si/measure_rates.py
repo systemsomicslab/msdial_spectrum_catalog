@@ -19,7 +19,8 @@ frozen tags, not a rule that was fitted.
 
 Rows with split `all` of the sets `small` and `lipid` also hold the CE condition of the tag (`ce_condition.py`) with its
 test on the other half of the compounds, the rates inside the condition (`range_*`) and per instrument class. Rows
-with split `ce=...` hold the rates of one range of CE.
+with split `ce=...` hold the rates of one range of CE. Columns `both_*` hold the same when the condition is chosen and
+tested by spectra and by compounds; `grade.by_compound` in the rule file says which of the two gives the name.
 
 The interval is Wilson's, with N replaced by the effective N of the variance between compounds. `wrong` per compound is
 a ratio of two sums, so its interval comes from DRAWS bootstrap draws of compounds; where all or none are wrong a
@@ -43,7 +44,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "src"))
 
 from build_rules_v2 import hill, rows  # noqa: E402
-from ce_condition import condition, halves  # noqa: E402
+from ce_condition import CONDITIONS, condition, halves  # noqa: E402
 from motif_truth import MotifTruth  # noqa: E402
 from msdial_spectrum_catalog.l3si.formula import ion_mz, mass  # noqa: E402
 from msdial_spectrum_catalog.l3si.annotate import CE_BINS, ce_bin  # noqa: E402
@@ -54,6 +55,7 @@ MIN_PEAKS = 5
 RATES = ("wrong", "fpr", "missed")
 DEMANDED = re.compile(r"^(required|any_of|k_of_n|class_or_chain|chain_gate)")
 MIN_SPLIT = 20
+COMPOUND = ("wrong_compound", "wrong_compound_lo", "wrong_compound_hi", "wrong_compounds", "right_compounds")
 DRAWS = 1000
 
 
@@ -120,6 +122,11 @@ def wrong_per_compound(tagged, truth, compound, size, weight=None) -> dict:
     return {"wrong_compound": value, "wrong_compound_n": len(total), "wrong_compound_lo": float(low),
             "wrong_compound_hi": float(high), "right_compounds": int((false < total).sum()),
             "wrong_compounds": int((false > 0).sum())}
+
+
+def per_compound(tested: np.ndarray, compound: np.ndarray) -> np.ndarray:
+    """1 / number of tested spectra of the same compound: the weight of a spectrum when every compound counts alike."""
+    return 1 / np.maximum(1, np.bincount(compound[tested], minlength=compound.max() + 1))[compound]
 
 
 def union_state(states: np.ndarray) -> np.ndarray:
@@ -235,15 +242,23 @@ def main() -> None:
     ranges = {f"ce={name}": bins == name for name, _, _ in CE_BINS}
     tested_on = table.instrument_class.to_numpy()
     names = table["compound"].astype(str).to_numpy()
+    half = halves(names)
     class_rules = ClassRules(args.class_rules)
     ontology = table["ontology"].to_numpy()
     classes = {motif: set(pd.unique(ontology[lipid & holds[motif].to_numpy()])) for motif in truth.motifs}
     out = []
 
-    def of_condition(state, t, part, item_seen):
-        tagged = part & (state > 0)
-        row = condition(t[tagged], energy[tagged], compound[tagged], names[tagged], rules.grade, share)
+    def of_condition(state, t, part, item_seen, by_compound):
+        tagged, tested = part & (state > 0), part & (state >= 0)
+        each = {name: per_compound(tested & (energy >= low) & (energy <= high), compound)[tagged]
+                for name, low, high in CONDITIONS} if by_compound else None
+        row = condition(t[tagged], energy[tagged], compound[tagged], names[tagged], rules.grade, share, each)
         if "ce_condition" in row:
+            within = (energy >= row["ce_min"]) & (energy <= (row["ce_max"] or np.inf))
+            for name, mask in (("test", tested & within & (half == 1)), ("range", tested & within)):
+                found = wrong_per_compound(state[mask] > 0, t[mask], compound[mask],
+                                           np.bincount(compound[mask], minlength=1)[compound[mask]])
+                row.update({f"{name}_{key}": found.get(key) for key in COMPOUND})
             inside = part & (state >= 0) & (energy >= row["ce_min"]) & (energy <= (row["ce_max"] or np.inf))
             found = cell(state[inside], t[inside], compound[inside], fragments[inside])
             row.update({f"range_{name}": found.get(name) for name in ("wrong", "wrong_n", "missed", "missed_n")})
@@ -251,7 +266,7 @@ def main() -> None:
             row["range_right_by_class"] = ";".join(
                 f"{name}={t[hit & (tested_on == name)].mean():.4f}/{(hit & (tested_on == name)).sum()}"
                 for name in np.unique(tested_on[hit]))
-        if item_seen is not None:
+        if item_seen is not None and not by_compound:
             seen = part & (state >= 0) & t & item_seen
             row["missed_with_ion"] = (state[seen] == 0).mean() if seen.any() else None
             row["missed_with_ion_n"] = int(seen.sum())
@@ -280,7 +295,10 @@ def main() -> None:
                                wrong_tight_compound=tight.get("wrong_compound"), missed_tight=tight.get("missed"))
                 if label == "all" and name != "small_not_vs20" and kind != "union":
                     seen = table[f"item|{tag_id}"].to_numpy() if kind == "motif" else None
-                    row.update(of_condition(state, t, part, seen))
+                    row.update(of_condition(state, t, part, seen, False))
+                    if row["ce_result"] in ("yes", "unstable", "no"):
+                        row.update({f"both_{key}": value
+                                    for key, value in of_condition(state, t, part, seen, True).items()})
                 out.append({**head, "set": name, "split": label, **extra, **row})
 
     by_motif: dict = {}
@@ -361,20 +379,32 @@ def main() -> None:
     print(len(result), "rows")
 
 
-def predicted_condition(row, state, truth, compound, half, ce, weight, grade) -> dict:
+def predicted_condition(row, state, truth, compound, half, ce, weight, grade, by_compound=False) -> dict:
     """The CE condition chosen with library formulas, tested on the same half with the predicted ones."""
+    if by_compound:
+        row = {key[5:]: value for key, value in row.items() if key.startswith("both_")}
+        return {f"both_{key}": value for key, value in _predicted_condition(
+            row, state, truth, compound, half, ce, weight, grade, True).items()}
+    return _predicted_condition(row, state, truth, compound, half, ce, weight, grade, False)
+
+
+def _predicted_condition(row, state, truth, compound, half, ce, weight, grade, by_compound) -> dict:
     if "ce_condition" not in row:
         return {"ce_result": row.get("ce_result", "")}
     out = {name: row[name] for name in ("ce_condition", "ce_min", "ce_max", "ce_splits")}
-    inside = (half == 1) & (state > 0) & (ce >= row["ce_min"]) & (ce <= (row["ce_max"] or np.inf))
+    tested = (half == 1) & (state >= 0) & (ce >= row["ce_min"]) & (ce <= (row["ce_max"] or np.inf))
+    inside = tested & (state > 0)
     found = share((~truth[inside]).astype(float), compound[inside], weight[inside])
     if not found:
         return {**out, "ce_result": "few"}
     enough = found["_n"] >= grade["min_known"] and found["_compound_n"] >= grade["min_compounds"]
-    result = "few" if not enough else "yes" if 1 - found[""] > grade["min_right"] else "no"
+    size = np.bincount(compound[tested], weights=weight[tested], minlength=1)[compound[tested]]
+    alike = wrong_per_compound(state[tested] > 0, truth[tested], compound[tested], size, weight[tested])
+    above = 1 - found[""] > grade["min_right"] and (not by_compound or 1 - alike["wrong_compound"] > grade["min_right"])
+    result = "few" if not enough else "yes" if above else "no"
     return {**out, "ce_result": row["ce_result"] if result == "yes" else result, "test_wrong": found[""],
             "test_wrong_lo": found["_lo"], "test_wrong_hi": found["_hi"], "test_n": found["_n"],
-            "test_compounds": found["_compound_n"]}
+            "test_compounds": found["_compound_n"], **{f"test_{key}": alike[key] for key in COMPOUND}}
 
 
 def predicted_rows(rules, table, holds, compound, fragments, sets, args, chosen) -> list[dict]:
@@ -411,8 +441,10 @@ def predicted_rows(rules, table, holds, compound, fragments, sets, args, chosen)
                 row = cell(state[part], t[part], compound[part], fragments[part], weight[part],
                            np.maximum(1, n_tested)[compound[part]])
                 if (tag_list.list_id, motif, name) in chosen and name != "small_not_vs20":
-                    row.update(predicted_condition(chosen[tag_list.list_id, motif, name], state[part], t[part],
-                                                   compound[part], half[part], ce[part], weight[part], rules.grade))
+                    for by_compound in (False, True):
+                        row.update(predicted_condition(chosen[tag_list.list_id, motif, name], state[part], t[part],
+                                                       compound[part], half[part], ce[part], weight[part],
+                                                       rules.grade, by_compound))
                 tagged = state[part] > 0
                 row["drawn_TP"], row["drawn_FP"] = int((tagged & t[part]).sum()), int((tagged & ~t[part]).sum())
                 out.append({"tag_id": tag_list.list_id, "kind": "motif", "motif": motif, "mode": tag_list.mode,

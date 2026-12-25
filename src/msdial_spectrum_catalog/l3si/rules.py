@@ -68,7 +68,7 @@ class RuleSet:
     decoy_shifts: tuple
     emission: dict
     lists: tuple
-    grade: dict = field(default_factory=dict)     # V2: min_right, min_known, min_compounds, min_splits
+    grade: dict = field(default_factory=dict)     # V2: min_right, min_known, min_compounds, min_splits, by_compound
     motifs: dict = field(default_factory=dict)    # V2: {motif: {name, short, smarts}}
     left_out: tuple = ()                          # V2: tags that have no rule, with the reason
 

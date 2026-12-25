@@ -65,8 +65,8 @@ For lists under a formula gate the numbers with the library formula are the best
 spectra for MS-FINDER, `known_states.py --msfinder-run` evaluates them as if they were unknown, and
 `measure_rates.py --predicted` adds the `predicted` rows, weighted by the drawing probability.
 
-How to read the rates: all known spectra passed a library match, so they are cleaner than unknown ones and `missed` is
-probably too low for unknowns. `wrong` depends on how common the motif is; `fpr` does not.
+How to read the rates: all known spectra passed a library match. They are cleaner than unknown ones and their compounds
+are the well-studied ones, so all rates may look better than they are for unknowns. `wrong` depends on how common the motif is; `fpr` does not.
 
 The rates depend on CE. `ce=<range>` rows hold them for CE up to 20, 20-30, 30-40, 40-50 and above 50.
 `missed_with_ion` counts only spectra with the motif where a peak lies at one of the listed ions or losses at least: the
@@ -97,14 +97,34 @@ class (`range_right_by_class`).
 2. On half B it passes when more than 90 % are right again. `test_wrong`, its interval, `test_n` and `test_compounds`
    are of half B alone.
 3. Both halves need `min_known` (30) tagged spectra of `min_compounds` (10) compounds; else the result is `few`.
-4. The choice and the test are repeated on 20 random splits. A condition that passes in fewer than `min_splits` (half)
+4. The choice and the test are repeated on 500 random splits. A condition that passes in fewer than `min_splits` (half)
    of them is `unstable` and counts as failed.
+
+Right per spectrum and right per compound can differ much. A few common compounds, seen in many studies, make up most of
+the tagged spectra, and an unknown is usually another compound. So the table holds two results:
+
+| Columns | More than 90 % right |
+|---|---|
+| `ce_result`, `test_*`, `range_*` | when every spectrum counts the same |
+| `both_ce_result`, `both_test_*`, `both_range_*` | the same, and also when every compound counts the same |
+
+`test_wrong_compound` and `range_wrong_compound` stand beside the shares of the spectra: draw a compound, then one of its
+spectra that could be tested. `grade.by_compound` in the rule file says which result gives the name: `false` the first,
+`true` the second.
 
 With 30 independent spectra a tag that is right in 80 % of the cases passes one test by chance in about 4 % of the
 draws, more when its spectra come from few compounds. The interval beside each test says how sure it is.
 
 A condition describes the known spectra; it does not prove an effect of the energy. Where one compound was measured at one
 energy only, its wrong tags look like an effect of that energy. Look at the compounds before reading chemistry into X.
+
+### Wide motifs
+
+The wrong compounds of a tag often share a wider group: a thiol for the sulfo tags, guanosine for adenine, an amino sugar
+for hexose. `sulfur_oxide` (S with two or more O), `any_sulfur`, `purine`, `polyol` and `p_oxyacid` in positive mode say
+that much and no more. They were defined after a look at the wrong compounds of half A; their lists and conditions are
+chosen and tested as all others. `any_sulfur` has a list without a formula (`.m0`), because with a known formula an ion
+that holds S proves S.
 
 ### Prevalence
 
@@ -161,8 +181,8 @@ measured with another rule file is refused.
 | `tag_rates.tsv` | the full table of rates that was used |
 | `strata.tsv`, `summary.json` | decoy numbers per stratum (motif lists only), counts per tag and grade, tags left out |
 
-The text of a tag reads like "Hexose tag (CE 30-40: wrong A % of N spectra, M compounds; missed C % of K; right at CE >=
-X)". Its numbers come from the table. Tables of absences are kept wide, because one row per spectrum and absent
+The text of a tag reads like "Hexose tag (CE 30-40: wrong A % of N spectra, B % of M compounds; missed C % of K;
+right at CE >= X)". Its numbers come from the table. Tables of absences are kept wide, because one row per spectrum and absent
 tag would be over a hundred million rows for the campaign.
 
 ## V1

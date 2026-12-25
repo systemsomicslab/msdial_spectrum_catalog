@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import gzip
 import importlib.util
 import json
@@ -171,7 +172,8 @@ class GradeTest(RuleTestCase):
     def test_text_reads_the_numbers_of_the_table(self):
         row = {key: str(value) for key, value in self.small(0.26, 1124).items()}
         self.assertEqual(tag_text(self.rules.lists[0], "Hexose", row, "30-40", ">= 40"),
-                         "Hexose tag (CE 30-40: wrong 26 % of 1,124 spectra, 50 compounds; missed 63 % of 2,900; "
+                         "Hexose tag (CE 30-40: wrong 26 % of 1,124 spectra, 26 % of 50 compounds; "
+                         "missed 63 % of 2,900; "
                          "right at CE >= 40)")
         self.assertIn("(all CE: wrong", tag_text(self.rules.lists[0], "Hexose", row))
         self.assertEqual(tag_text(self.rules.lists[0], "Hexose", None), "Hexose tag (no known cases)")
@@ -181,6 +183,16 @@ class GradeTest(RuleTestCase):
         path.write_text(path.read_text(encoding="utf-8").replace("sha256=", "sha256=0"), encoding="utf-8")
         with self.assertRaises(ValueError):
             Rates(path, self.rules)
+
+    def test_the_name_can_also_ask_for_the_line_per_compound(self):
+        path = rate_file(self.root / "rates.tsv", self.rules, [rate("hexose.pos.t", "small", "library", 0.05, 200)])
+        lines = path.read_text(encoding="utf-8").splitlines()
+        lines[1:] = [lines[1] + "\tboth_ce_result", lines[2] + "\tno"]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        case = (GRADE, "hexose.pos.t", "hexose", "pos", "VS21 strict", "library", 30.0, "QTOF-type")
+        self.assertEqual(grade_tag(Rates(path, self.rules), *case)[2:], ("L3-SI", "above_line"))
+        both = dataclasses.replace(self.rules, grade={**GRADE, "by_compound": True})
+        self.assertEqual(grade_tag(Rates(path, both), *case)[2:], ("notice", "below_line"))
 
     def test_a_grade_needs_its_settings(self):
         raw = json.loads((self.root / "rules.json").read_text(encoding="utf-8"))
@@ -290,10 +302,14 @@ class DefinitionTest(unittest.TestCase):
         def holds(smiles):
             return {motif for motif, found in zip(truth.motifs, truth(smiles)) if found}
 
-        self.assertEqual(holds("OC[C@H]1O[C@@H](Oc2ccccc2)[C@H](O)[C@@H](O)[C@@H]1O"), {"hexose", "glycosyl_any"})
+        self.assertEqual(holds("OC[C@H]1O[C@@H](Oc2ccccc2)[C@H](O)[C@@H](O)[C@@H]1O"),
+                         {"hexose", "glycosyl_any", "polyol"})
         self.assertEqual(holds("COP(=O)(O)O"), {"phosphate", "p_oxyacid"})
         self.assertEqual(holds("CP(=O)(O)O"), {"p_oxyacid"})
-        self.assertEqual(holds("CS(=O)(=O)O"), {"sulfo"})
+        self.assertEqual(holds("CS(=O)(=O)O"), {"sulfo", "sulfur_oxide", "any_sulfur"})
+        self.assertEqual(holds("CS(=O)(=O)C"), {"sulfur_oxide", "any_sulfur"})
+        self.assertEqual(holds("CS(=O)C"), {"any_sulfur"})
+        self.assertEqual(holds("Nc1nc2[nH]cnc2c(=O)[nH]1"), {"purine"})
         self.assertEqual(holds("C[N+](C)(C)CC(O)CC(=O)[O-]"), {"trimethylammonium", "carnitine_backbone"})
         self.assertIsNone(truth("not a structure"))
 
@@ -391,6 +407,18 @@ class RateTest(unittest.TestCase):
         self.assertEqual(few["ce_result"], "few")
         unknown = condition(right, np.full(400, np.nan), code, names, GRADE, self.tool.share)
         self.assertEqual((unknown["with_ce_n"], unknown["ce_result"]), (0, "few"))
+
+    def test_common_compounds_do_not_carry_the_line_per_compound(self):
+        import numpy as np
+        from ce_condition import CONDITIONS, condition
+        code = np.concatenate([np.repeat(np.arange(40), 20), np.arange(40, 100)])   # 40 common compounds, 60 rare ones
+        right = (code < 40) | (code % 3 == 0)
+        names, ce = np.char.add("compound ", code.astype(str)), np.full(len(code), 30.0)
+        each = dict.fromkeys((name for name, _, _ in CONDITIONS),
+                             self.tool.per_compound(np.ones(len(code), bool), code))
+        self.assertAlmostEqual(each["any"][code == 0].sum(), 1)
+        self.assertEqual(condition(right, ce, code, names, GRADE, self.tool.share)["ce_result"], "yes")
+        self.assertEqual(condition(right, ce, code, names, GRADE, self.tool.share, each)["ce_result"], "no")
 
     def test_energies_that_are_not_the_one_of_the_spectrum_stay_empty(self):
         from spectrum_ce import used_energy

@@ -61,10 +61,11 @@ RATE_COLUMNS = ("wrong", "wrong_n", "wrong_compound", "wrong_compound_n", "fpr",
 # spectra with 5 fragment peaks or more; what the scan-start proxy takes out, and the missed rate if it is not used
 PROXY_COLUMNS = ("missed_rich", "missed_rich_n", "below_scan_share", "missed_with_below_scan")
 # the CE condition: its result (yes, no, few, unstable), and the test on the compounds that did not choose it
-TEST_COLUMNS = ("ce_result", "test_wrong", "test_n", "test_compounds", "test_wrong_lo", "test_wrong_hi")
+TEST_COLUMNS = ("ce_result", "test_wrong", "test_n", "test_compounds", "test_wrong_lo", "test_wrong_hi",
+                "test_wrong_compound", "test_wrong_compound_lo", "test_wrong_compound_hi")
 CONDITION_COLUMNS = ("ce_condition", *TEST_COLUMNS, "ce_splits", "test_ce_low", "test_ce_high", "range_wrong",
-                     "range_wrong_n", "range_missed", "range_missed_n", "range_right_by_class", "missed_with_ion",
-                     "missed_with_ion_n")
+                     "range_wrong_n", "range_wrong_compound", "range_missed", "range_missed_n", "range_right_by_class",
+                     "missed_with_ion", "missed_with_ion_n", "both_ce_condition", "both_ce_result")
 TAG_COLUMNS = (*PRESENT_COLUMNS, "ms2_analyser", "ce", "ce_unit", "ce_note", "fdr_background", "fdr_decoy_ratio",
                "rate_set", "rate_ce", *RATE_COLUMNS, "ce_condition", *TEST_COLUMNS, "grade", "grade_reason", "text")
 CE_BINS = (("<= 20", 0, 20), ("20-30", 20, 30), ("30-40", 30, 40), ("40-50", 40, 50), ("> 50", 50, float("inf")))
@@ -202,6 +203,8 @@ class Rates:
             if head != f"# rules_sha256={rules.sha256}":
                 raise ValueError("the table of error rates was measured with another rule file")
             for row in csv.DictReader(handle, delimiter="\t"):
+                if rules.grade.get("by_compound"):      # the name also asks for the line per compound
+                    row.update({key[5:]: value for key, value in row.items() if key.startswith("both_")})
                 if row["split"] == "all" or row["split"].startswith("ce="):
                     self.rows[row["tag_id"], row["motif"], row["mode"], row["set"], row["formula_source"],
                               row["split"]] = row
@@ -284,14 +287,14 @@ def _percent(row: dict, name: str, unit: str = "") -> str:
 
 
 def tag_text(tag_list: TagList, short: str, row: dict | None, scope: str = "all", needed: str = "") -> str:
-    """Such as "Hexose tag (CE 30-40: wrong 18 % of 512 spectra, 180 compounds; missed 83 % of 2,447; right at any CE)".
-    """
+    """Such as "Hexose tag (CE 30-40: wrong 18 % of 512 spectra, 25 % of 180 compounds; missed 83 % of 2,447; right at
+    any CE)". The share of the compounds counts every compound the same."""
     name = f"{short} tag" if tag_list.layer == "motif" else f"{tag_list.name}, {short.lower()}"
     parts = []
     if row and row.get("wrong"):
         parts.append(f"wrong {_percent(row, 'wrong', ' spectra')}")
         if row.get("wrong_compound_n"):
-            parts[0] += f", {int(float(row['wrong_compound_n'])):,} compounds"
+            parts[0] += f", {_percent(row, 'wrong_compound', ' compounds')}"
     if row and row.get("missed"):
         parts.append(f"missed {_percent(row, 'missed')}")
     if not parts:
