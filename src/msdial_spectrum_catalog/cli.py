@@ -223,11 +223,22 @@ def main(argv=None) -> int:
     l3si_parser.add_argument("--only", nargs="*", default=[], help="Restrict to these unit keys")
     l3si_parser.add_argument("--msemblator-run", nargs="*", default=[],
                              help="msemblator batch run directories whose MS-FINDER lists gate formula tags")
+    l3si_parser.add_argument("--msfinder-run", nargs="*", default=[],
+                             help="msfinder_batch run directories (MS-FINDER alone) whose lists gate formula tags")
     l3si_parser.add_argument("--workers", type=int, default=1,
                              help="Processes; each reads one unit at a time (1..8)")
     l3si_parser.add_argument("--skip-done", action="store_true",
                              help="Leave out units already tagged into --out from the same files and rule file; "
-                                  "not with --msemblator-run, whose formulas may be new")
+                                  "not with formula runs, whose formulas may be new")
+    l3si_select = subparsers.add_parser(
+        "l3si-select", help="List the unidentified spectra that could carry a formula-gated tag, for msfinder_batch")
+    l3si_select.add_argument("--rules", required=True)
+    l3si_select.add_argument("--devset", required=True, help="As for l3si-tag")
+    l3si_select.add_argument("--out", required=True, help="The list to write (TSV)")
+    l3si_select.add_argument("--exclude-units", help="Text file with one unit key per line")
+    l3si_select.add_argument("--max-mz", type=float, default=650.0)
+    l3si_select.add_argument("--group", default="l3si")
+    l3si_select.add_argument("--workers", type=int, default=1)
     l3si_finalize = subparsers.add_parser(
         "l3si-finalize", help="Re-run the FDR estimate and emission decision of an L3-SI run")
     l3si_finalize.add_argument("--rules", required=True)
@@ -262,6 +273,26 @@ def main(argv=None) -> int:
                               args.selection, args.max_spectra)
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return 0
+    if args.command == "l3si-select":
+        from pathlib import Path
+
+        from .devset import refuse_analysis_output
+        from .l3si.select import select
+        from .msemblator_batch import load_units
+
+        out = Path(args.out)
+        try:
+            refuse_analysis_output(out)
+        except ValueError as error:
+            parser.error(str(error))
+        if not 1 <= args.workers <= 8:
+            parser.error("--workers is 1..8")
+        units, _ = load_units(Path(args.devset), [])
+        left_out = set(Path(args.exclude_units).read_text(encoding="utf-8").split()) if args.exclude_units else set()
+        units = [unit for unit in units if unit["unit_key"] not in left_out]
+        summary = select(Path(args.rules), units, out, args.max_mz, args.group, args.workers)
+        print(json.dumps({key: summary[key] for key in ("units", "units_failed", "listed", "totals")}, indent=2))
+        return 1 if summary["units_failed"] else 0
     if args.command in ("l3si-tag", "l3si-finalize"):
         import sys
         from pathlib import Path
@@ -287,12 +318,14 @@ def main(argv=None) -> int:
                 units = [unit for unit in units if unit["unit_key"] in set(args.only)]
             if not units:
                 parser.error("no units selected")
-            if args.skip_done and args.msemblator_run:
-                parser.error("--skip-done does not see new formulas; tag without it when --msemblator-run is given")
+            if args.skip_done and (args.msemblator_run or args.msfinder_run):
+                parser.error("--skip-done does not see new formulas; tag without it when formula runs are given")
             runs = [Path(run) for run in args.msemblator_run]
+            alone = [Path(run) for run in args.msfinder_run]
             missing = [str(run) for run in runs if not run.is_dir()]
+            missing += [str(run) for run in alone if not (run / "setup.json").is_file()]
             if missing:
-                parser.error(f"not an msemblator run directory: {', '.join(missing)}")
+                parser.error(f"not a run directory with formulas: {', '.join(missing)}")
             out.mkdir(parents=True, exist_ok=True)
             if args.skip_done:
                 units, done = split_done(Path(args.rules), units, out)
@@ -300,10 +333,11 @@ def main(argv=None) -> int:
             try:
                 write_run_record(out, Path(args.rules), units, runs,
                                  list(sys.argv[1:] if argv is None else argv),
-                                 devset=Path(args.devset) if args.devset else None)
+                                 devset=Path(args.devset) if args.devset else None, msfinder_runs=alone)
             except ValueError as error:
                 parser.error(str(error))
-            for result in run_pass1(Path(args.rules), units, runs, out, workers=args.workers):
+            for result in run_pass1(Path(args.rules), units, runs, out, workers=args.workers,
+                                    msfinder_runs=alone):
                 if result["status"] != "ok":
                     print(f"skipped {result['unit_key']}: {result['reason']}", file=sys.stderr)
         try:

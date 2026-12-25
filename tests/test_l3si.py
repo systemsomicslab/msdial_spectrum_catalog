@@ -193,6 +193,45 @@ class FormulaListTest(unittest.TestCase):
         self.assertFalse(nominal_mass([(100.0, 1.0), (163.0601, 2.0)]))
 
 
+class CouldFireTest(unittest.TestCase):
+    """The bound without a formula never misses a spectrum that fires, or whose decoy fires, under some candidate."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.rules = load_rules(rule_file(Path(self.temporary.name) / "rules.json"))
+        self.hexose = self.rules.lists[0]
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_it_covers_real_and_decoy_fires_within_the_precursor_tolerance(self):
+        from msdial_spectrum_catalog.l3si.match import decoy_formula
+        from msdial_spectrum_catalog.l3si.select import could_fire
+        candidate = ion_formula(Q3G, "[M+H]+")
+        random = __import__("random").Random(3)
+        fired = decoys = 0
+        for _ in range(400):
+            shift = random.choice([0.0, 0.0, -3.0, 5.0, 7.0])
+            precursor = PRECURSOR_MZ * (1 + random.uniform(-10e-6, 10e-6))
+            peak = AGLYCONE_MZ - shift + random.uniform(-0.006, 0.006)
+            spectrum = Spectrum([(peak, random.choice([1000.0, 49.0])), (250.01, 1000.0)], precursor, "pos")
+            context = FormulaContext(spectrum, random.choice([ORBITRAP, QTOF]), 0.020)
+            if fire_formula(self.hexose, context, [candidate], 1).fired:
+                fired += 1
+                self.assertTrue(could_fire(self.hexose, context))
+            if decoy_formula(self.hexose, context, [candidate], 1, shift or 3.0):
+                decoys += 1
+                self.assertTrue(could_fire(self.hexose, context, shift or 3.0))
+        self.assertGreater(fired, 20)
+        self.assertGreater(decoys, 5)
+
+    def test_it_drops_a_spectrum_without_a_peak_at_any_item(self):
+        from msdial_spectrum_catalog.l3si.select import could_fire
+        spectrum = Spectrum([(200.05, 1000.0), (250.01, 900.0)], PRECURSOR_MZ, "pos")
+        context = FormulaContext(spectrum, QTOF, 0.020)
+        self.assertFalse(could_fire(self.hexose, context))
+
+
 class MassListTest(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -293,7 +332,8 @@ class RunTest(unittest.TestCase):
         unit = results[0]
         self.assertEqual(unit["status"], "ok")
         self.assertEqual(unit["counts"]["isotope"], 1)
-        self.assertEqual(unit["eligible"]["hexose.pos.t|pos|DDA"], 2)          # spots 1 and 2
+        self.assertEqual(unit["eligible"]["hexose.pos.t|pos|DDA|predicted"], 1)   # spot 1
+        self.assertEqual(unit["eligible"]["hexose.pos.t|pos|DDA|library"], 1)     # spot 2
         self.assertEqual(unit["skipped"]["no_formula:hexose.pos.t"], 3)        # spots 3, 4 and 5
         summary = run_pass2(self.rules_path, self.out)
         with (self.out / "units" / "u1" / "tags.tsv").open(encoding="utf-8") as handle:
@@ -366,6 +406,13 @@ class RunTest(unittest.TestCase):
         self.assertEqual(split_done(self.rules_path, units, self.out), ([], units))
         other = rule_file(Path(self.temporary.name) / "other.json", min_fired=2)
         self.assertEqual(split_done(other, units, self.out), (units, []))
+        record = self.out / "units" / "u1" / "unit.json"
+        text = record.read_text(encoding="utf-8")
+        record.write_text(text.replace('"tagger_version": 2', '"tagger_version": 1'), encoding="utf-8")
+        self.assertEqual(split_done(self.rules_path, units, self.out), (units, []))
+        with self.assertRaises(ValueError):
+            run_pass2(self.rules_path, self.out)
+        record.write_text(text, encoding="utf-8")
         msp = self.output / f"{STEM}.mdmsp"
         msp.write_text(msp.read_text(encoding="utf-8") + "\n", encoding="utf-8")
         self.assertEqual(split_done(self.rules_path, units, self.out), (units, []))
@@ -388,6 +435,17 @@ class RunTest(unittest.TestCase):
         record = json.loads((self.out / "run.json").read_text(encoding="utf-8"))
         self.assertEqual([call["units"] for call in record["invocations"]], [["u1"], []])
 
+    def test_the_selection_lists_unidentified_spectra_that_could_fire(self):
+        from msdial_spectrum_catalog.l3si.select import select
+        out = Path(self.temporary.name) / "list.tsv"
+        summary = select(self.rules_path, [self.unit], out, 650.0, "l3si")
+        rows = out.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(rows, ["unit_key\talignment_id\tgroup", "u1\t1\tl3si", "u1\t4\tl3si"])   # 2 and 3: library
+        self.assertEqual((summary["listed"], summary["totals"]["real"]), (2, 2))
+        self.assertEqual(select(self.rules_path, [self.unit], out, 400.0, "l3si")["totals"]["above_max_mz"], 2)
+        broken = {"unit_key": "u9", "output_dir": str(self.output.parent / "none")}
+        self.assertEqual(list(select(self.rules_path, [broken], out, 650.0, "l3si")["units_failed"]), ["u9"])
+
     def test_units_tagged_with_another_rule_file_are_refused(self):
         run_pass1(self.rules_path, [self.unit], self.runs, self.out)
         data = json.loads(self.rules_path.read_text(encoding="utf-8"))
@@ -400,7 +458,7 @@ class RunTest(unittest.TestCase):
     def test_fdr_is_not_estimable_when_every_eligible_spectrum_fired(self):
         run_pass1(self.rules_path, [self.unit], self.runs, self.out)
         strata = {s["list_id"]: s for s in run_pass2(self.rules_path, self.out)["strata"]}
-        # spots 1 and 2 are the only eligible hexose spectra, and both fire
+        # the only eligible hexose spectrum of each formula source fires
         self.assertEqual(strata["hexose.pos.t"]["eligible"], strata["hexose.pos.t"]["fired"])
         self.assertIsNone(strata["hexose.pos.t"]["fdr_background"])
         self.assertEqual(strata["hexose.pos.t"]["reason"], "fdr_not_estimable")
