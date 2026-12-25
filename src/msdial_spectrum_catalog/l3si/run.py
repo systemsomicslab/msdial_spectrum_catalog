@@ -34,16 +34,16 @@ from ..parsers import sha256_file
 from .formula import PROTON, ion_formula
 from .match import (FormulaContext, Spectrum, decoy_formula, decoy_mass, fire_formula, fire_mass, nominal_mass,
                     usable_formula_shifts, usable_mass_shifts)
-from .rules import RuleSet, load_rules
+from .rules import RuleSet, load_rules, ms2_analyser
 from .sources import (input_stat, read_msemblator_formulas, read_msfinder_formulas, read_unit, unit_metadata)
 
 TAGGER_VERSION = 2   # 2: strata by formula source; a run directory holds units of one version
 
 FIRE_COLUMNS = ("unit_key", "alignment_id", "list_id", "tag", "mode", "acquisition", "tier", "gate_source",
                 "n_candidates", "k", "fired", "rank", "rule_index", "matched", "decoys")
-TAG_COLUMNS = ("unit_key", "alignment_id", "tag", "list_id", "mode", "acquisition", "tier", "gate_source", "rank",
-               "rule_index", "matched", "measured_precision", "fdr_background", "fdr_decoy_ratio", "provisional",
-               "emitted", "reason")
+TAG_COLUMNS = ("unit_key", "alignment_id", "tag", "list_id", "mode", "acquisition", "ms2_analyser", "tier",
+               "gate_source", "rank", "rule_index", "matched", "measured_precision", "fdr_background",
+               "fdr_decoy_ratio", "provisional", "emitted", "reason")
 
 
 def _stratum(list_id: str, mode: str, acquisition: str, gate_source: str) -> str:
@@ -306,8 +306,16 @@ def run_pass2(rules_path: Path, out: Path) -> dict:
             "fdr_background": "" if fdr_bg is None else round(fdr_bg, 4),
             "fdr_decoy_ratio": "" if fdr_ratio is None else round(fdr_ratio, 4),
             "provisional": int(tag_list.provisional), "emitted": int(emitted), "reason": reason})
+    by_analyser = {}
     for unit in units:
         rows = per_unit.get(unit["unit_key"], [])
+        analyser = ms2_analyser(unit.get("header_models") or [], unit.get("instrument"))
+        for row in rows:
+            row["ms2_analyser"] = analyser
+        counts = by_analyser.setdefault(analyser, {"units": 0, "tags_fired": 0, "tags_emitted": 0})
+        counts["units"] += 1
+        counts["tags_fired"] += len(rows)
+        counts["tags_emitted"] += sum(row["emitted"] for row in rows)
         with (out / "units" / unit["unit_key"] / "tags.tsv").open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, TAG_COLUMNS, delimiter="\t", lineterminator="\n")
             writer.writeheader()
@@ -320,7 +328,7 @@ def run_pass2(rules_path: Path, out: Path) -> dict:
                                                for r in rows if r["emitted"]}),
               "strata_emitted": sum(1 for s in strata if s["emitted"])}
     summary = {"rules_version": rules.version, "rules_sha256": rules.sha256, "emission": emission,
-               "totals": totals, "strata": strata}
+               "totals": totals, "ms2_analyser": dict(sorted(by_analyser.items())), "strata": strata}
     (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
 
