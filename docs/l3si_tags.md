@@ -52,6 +52,15 @@ file holds:
   same study. Otherwise the declared text decides. `unit.json` keeps both and `instrument_class_source`.
 - Headers that name two classes give `other`.
 
+`ms2_analyser` in `tags.tsv` says where the instrument can have measured MS/MS: `TOF`, `Orbitrap/FT` or `unknown`.
+
+- It is read from the model alone, first from the raw file headers, else from the declared instrument. It is not a
+  record of the scans.
+- `unknown` covers the hybrids with a linear ion trap (LTQ FT, LTQ Orbitrap, Velos, Elite, Fusion, Lumos, ID-X, IQ-X
+  and others), every model the code does not know, and headers that disagree. Fragments measured in an ion trap are
+  too coarse for the formula lists, so read those tags with care or leave them out.
+- It changes no tag and no FDR estimate. `summary.json` counts units, fires and emitted tags for each value.
+
 ## Decoys and the emission decision
 
 For every list, each decoy shifts every item of the list by the same odd integer mass (±3 to ±11 Da).
@@ -151,7 +160,7 @@ check gives small molecules and lipids apart.
 | `msemblator_formulas.json`, `msfinder_formulas.json` | per tagging call: chunks used and skipped (with reasons), checksums of the formula results |
 | `units/<unit>/unit.json` | rule file sha256, eligible and fired counts per stratum, skips, tolerance class, decoy shifts, input checksums |
 | `units/<unit>/fires.tsv` | every spectrum where a list or one of its decoys fired, with the decoy bits |
-| `units/<unit>/tags.tsv` | real fires with the matched peaks, the stratum's FDR estimates, `emitted` and `reason` |
+| `units/<unit>/tags.tsv` | real fires with the matched peaks, `ms2_analyser`, the stratum's FDR estimates, `emitted` and `reason` |
 | `strata.tsv`, `summary.json` | per-stratum N, T, decoy counts, FDR estimates and the emission decision |
 
 `tags.tsv` names spectra by unit key and alignment ID, the same keys msemblator results use.

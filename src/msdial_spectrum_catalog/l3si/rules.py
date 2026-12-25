@@ -170,3 +170,35 @@ def instrument_class(text: str | None) -> str:
     if any(name in upper for name in _ORBITRAP_NAMES):
         return "Orbitrap/FT"
     return "other"
+
+
+# Instruments with a linear ion trap beside the Orbitrap or FT cell: the model does not say which one measured MS/MS.
+_TRAP_HYBRID_NAMES = ("LTQ", "FUSION", "LUMOS", "ID-X", "IQ-X", "TRIBRID", "ECLIPSE", "ASCEND", "VELOS", "ELITE")
+_TRAP_FREE_FT_NAMES = ("Q EXACTIVE", "Q-EXACTIVE", "QEXACTIVE", "EXPLORIS", "ASTRAL", "SOLARIX")
+
+
+def _named_analyser(text: str) -> str | None:
+    """MS/MS analyser one instrument text stands for; None when it names no model ("Agilent instrument model")."""
+    upper = text.strip().upper()
+    if not upper or upper.endswith("INSTRUMENT MODEL"):
+        return None
+    if any(name in upper for name in _TRAP_HYBRID_NAMES):
+        return "unknown"
+    tof = instrument_class(upper) == "QTOF-type" or "TIMEOFFLIGHT" in upper or "TIME-OF-FLIGHT" in upper
+    ft = any(name in upper for name in _TRAP_FREE_FT_NAMES)
+    if tof == ft:   # neither is known, or the text names both
+        return "unknown"
+    return "TOF" if tof else "Orbitrap/FT"
+
+
+def ms2_analyser(header_models, declared: str | None) -> str:
+    """"TOF" or "Orbitrap/FT" when the instrument can measure MS/MS only there, else "unknown".
+
+    Reads the models of the raw file headers, and the declared instrument only when no header names a model. A model
+    is no record of the scans: an ion-trap hybrid stays "unknown", because it may have measured MS/MS in the trap,
+    where a fragment mass is too coarse for the formula lists. So does every model that is not known here.
+    """
+    found = {_named_analyser(model) for model in header_models} - {None}
+    if not found:
+        found = {_named_analyser(declared or "")} - {None}
+    return found.pop() if len(found) == 1 else "unknown"

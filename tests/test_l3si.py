@@ -14,7 +14,7 @@ from msdial_spectrum_catalog.l3si.formula import (has_subformula, ion_formula, i
                                                   valid_fragment)
 from msdial_spectrum_catalog.l3si.match import (FormulaContext, Spectrum, decoy_mass, fire_formula, fire_mass,
                                                 nominal_mass, usable_formula_shifts, usable_mass_shifts)
-from msdial_spectrum_catalog.l3si.rules import RuleFileError, instrument_class, load_rules
+from msdial_spectrum_catalog.l3si.rules import RuleFileError, instrument_class, load_rules, ms2_analyser
 from msdial_spectrum_catalog.l3si.run import run_pass1, run_pass2, split_done
 from msdial_spectrum_catalog.l3si.sources import unit_metadata
 
@@ -85,6 +85,27 @@ class FormulaTest(unittest.TestCase):
         self.assertEqual(instrument_class("Waters Xevo-G2-XS"), "QTOF-type")
         self.assertEqual(instrument_class("Waters Xevo TQ-S"), "other")
         self.assertEqual(instrument_class(""), "other")
+
+    def test_ms2_analyser_is_unknown_for_ion_trap_hybrids_and_unknown_models(self):
+        for models, declared, expected in (
+                (["Q Exactive HF-X Orbitrap"], "", "Orbitrap/FT"),
+                (["Orbitrap Exploris 240"], "", "Orbitrap/FT"),
+                (["QuadrupoleTimeOfFlight"], "Agilent 6530 QTOF", "TOF"),
+                (["TripleTOF 5600", "TripleTOF 6600"], "", "TOF"),
+                (["Agilent instrument model"], "Agilent 6546 QTOF", "TOF"),
+                ([], "Shimadzu, LCMS-9030", "TOF"),
+                (["LTQ FT"], "", "unknown"),
+                (["LTQ Orbitrap XL"], "Q Exactive", "unknown"),   # the header wins
+                (["Orbitrap Fusion Lumos"], "", "unknown"),
+                (["Orbitrap ID-X"], "", "unknown"),
+                (["Thermo Electron instrument model"], "Thermo Orbitrap IQ-X Tribrid", "unknown"),
+                (["Q Exactive", "LTQ FT"], "", "unknown"),
+                (["Q Exactive", "TripleTOF 6600"], "", "unknown"),
+                ([], "Orbitrap", "unknown"),
+                ([], "Waters Acquity UPLC", "unknown"),
+                ([], None, "unknown")):
+            with self.subTest(models=models, declared=declared):
+                self.assertEqual(ms2_analyser(models, declared), expected)
 
 
 class UnitMetadataTest(unittest.TestCase):
@@ -344,6 +365,9 @@ class RunTest(unittest.TestCase):
         self.assertEqual(by_spot[("5", "phosphoethanolamine")]["emitted"], "1")
         self.assertEqual(by_spot[("5", "phosphoethanolamine")]["provisional"], "1")
         self.assertNotIn(("3", "hexose"), by_spot)
+        self.assertEqual({r["ms2_analyser"] for r in rows}, {"Orbitrap/FT"})
+        self.assertEqual(summary["ms2_analyser"], {"Orbitrap/FT": {
+            "units": 1, "tags_fired": 3, "tags_emitted": sum(int(r["emitted"]) for r in rows)}})
         self.assertEqual(summary["totals"]["tags_fired"], 3)
         strata = {s["list_id"]: s for s in summary["strata"]}
         self.assertEqual(strata["pe.t"]["fdr_background"], 0.0)
