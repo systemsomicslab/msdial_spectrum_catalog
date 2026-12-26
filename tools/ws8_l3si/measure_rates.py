@@ -4,6 +4,7 @@ usage: python tools/ws8_l3si/measure_rates.py --rules <V2 rules> --states <known
            --phase2 <phase2_results.tsv> --items <phase1b_items.tsv> --vs20 <table with the VS20 compound keys> --out <rates.tsv>
            --ce <collision energies, spectrum_ce.py>
            [--predicted <known_states table with MS-FINDER formulas> --probability <pick_known's probability file>]
+           [--max-mass-error Orbitrap/FT=5 QTOF-type=8]
 
 For one tag and one motif, over the known spectra where the tag could be tested:
   wrong  = FP / (TP + FP)   share of the tagged spectra whose compound does not hold the motif
@@ -21,6 +22,10 @@ Rows with split `all` of the sets `small` and `lipid` also hold the CE condition
 test on the other half of the compounds, the rates inside the condition (`range_*`) and per instrument class. Rows
 with split `ce=...` hold the rates of one range of CE. Columns `both_*` hold the same when the condition is chosen and
 tested by spectra and by compounds; `grade.by_compound` in the rule file says which of the two gives the name.
+
+With --max-mass-error a known spectrum counts only if its precursor lies within that many ppm of its reference, after the
+shift of the run (`reference_mass.py`). The others are not testable: they are in no row, no CE condition and no split.
+The column `reference_ppm` then names the limits.
 
 The interval is Wilson's, with N replaced by the effective N of the variance between compounds. `wrong` per compound is
 a ratio of two sums, so its interval comes from DRAWS bootstrap draws of compounds; where all or none are wrong a
@@ -46,6 +51,7 @@ sys.path.insert(0, str(HERE.parents[1] / "src"))
 from build_rules_v2 import hill, rows  # noqa: E402
 from ce_condition import CONDITIONS, condition, halves  # noqa: E402
 from motif_truth import MotifTruth  # noqa: E402
+from reference_mass import read_limits, testable  # noqa: E402
 from msdial_spectrum_catalog.l3si.formula import ion_mz, mass  # noqa: E402
 from msdial_spectrum_catalog.l3si.annotate import CE_BINS, ce_bin  # noqa: E402
 from msdial_spectrum_catalog.l3si.rules import load_rules  # noqa: E402
@@ -216,9 +222,17 @@ def main() -> None:
         parser.add_argument(name, required=True, type=Path)
     parser.add_argument("--predicted", type=Path)
     parser.add_argument("--probability", type=Path)
+    parser.add_argument("--max-mass-error", nargs="+", default=[], metavar="CLASS=PPM")
     args = parser.parse_args()
     rules = load_rules(args.rules)
     table = pd.read_parquet(args.states)
+    limits = read_limits(args.max_mass_error)
+    if limits:
+        near = testable(table, limits)
+        print("reference outside the mass limit, left out:",
+              {" ".join(k): int(v) for k, v in table[~near].groupby(["tier", "instrument_class"]).size().items()},
+              "of", len(table))
+        table = table[near].reset_index(drop=True)
     truth = MotifTruth()
     known = [truth(smiles) for smiles in table.smiles]
     readable = np.array([row is not None for row in known])
@@ -363,6 +377,9 @@ def main() -> None:
         chosen = {(row["tag_id"], row["motif"], row["set"]): row for row in out if row["split"] == "all"}
         out += predicted_rows(rules, table, holds, compound, fragments, sets, args, chosen)
     result = pd.DataFrame(out)
+    if limits:
+        result["reference_ppm"] = np.where(result["set"] == "vs20", "", ";".join(
+            f"{name}={value:g}" for name, value in sorted(limits.items())))
     first = ["tag_id", "kind", "motif", "mode", "set", "formula_source", "split", "circular", "excluded_by_rule", "TP",
              "FP", "FN", "TN"]
     numbers = [f"{name}{suffix}{end}" for name in RATES for suffix in ("", "_compound") for end in ("", "_n", "_lo", "_hi")]

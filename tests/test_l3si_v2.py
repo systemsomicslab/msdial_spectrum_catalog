@@ -340,6 +340,29 @@ class RateTest(unittest.TestCase):
         few = self.tool.right_by_class(row["range_right_by_class"], truth, np.arange(n) >= 180, tested_on, weight, 30)
         self.assertEqual(few, "Orbitrap/FT=0.9900/900;QTOF-type=0.7000/60;other=0.5000/40")
 
+    def test_references_outside_the_mass_limit_are_left_out(self):
+        import numpy as np
+        import pandas as pd
+        from reference_mass import read_limits, reference_mz, run_shift, testable
+        for kind, mz in (("[M+H]+", 181.070665), ("[M-2H]2-", 89.024418), ("[2M+Na]+", 383.116005),
+                         ("[M+H-H2O]+", 163.060100), ("[M+CH3COO]-", 239.077241)):
+            self.assertAlmostEqual(reference_mz("C6H12O6", kind), mz, places=4)
+        self.assertTrue(np.isnan(reference_mz("C6H12O6", "[M+Xy]+")) and np.isnan(reference_mz("", "[M+H]+")))
+        # a run that measures 8 ppm too high, with a fourth of its references 20 to 40 ppm away
+        error = np.concatenate([8 + np.linspace(-2, 2, 75), np.linspace(-40, -20, 25)])
+        self.assertAlmostEqual(run_shift(error, 2.5), 8.0, delta=0.1)
+        self.assertEqual(run_shift(error[:10], 2.5), 0.0)
+        mz = reference_mz("C6H12O6", "[M+H]+")
+        table = pd.DataFrame({"unit_key": "a", "instrument_class": "Orbitrap/FT", "formula": "C6H12O6",
+                              "reference_adduct": "[M+H]+", "precursor_mz": mz * (1 + error * 1e-6)})
+        table.loc[0, "formula"] = "not a formula"
+        limits = read_limits(["Orbitrap/FT=5", "QTOF-type=8"])
+        self.assertEqual(testable(table, limits).tolist(), [False] + [True] * 74 + [False] * 25)
+        with self.assertRaises(ValueError):
+            testable(table, read_limits(["QTOF-type=8"]))
+        with self.assertRaises(ValueError):
+            read_limits(["5"])
+
     def test_shares_per_spectrum_and_per_compound(self):
         import numpy as np
         hit = np.array([1.0] * 8 + [0.0] * 2)          # compound 0: 8 spectra, all wrong; 1 and 2: right

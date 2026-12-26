@@ -65,6 +65,15 @@ For lists under a formula gate the numbers with the library formula are the best
 spectra for MS-FINDER, `known_states.py --msfinder-run` evaluates them as if they were unknown, and
 `measure_rates.py --predicted` adds the `predicted` rows, weighted by the drawing probability.
 
+**Wrong references.** MS-DIAL takes a library match within a fixed window (0.01 Da in the campaign, 40 ppm at m/z 250).
+About a fifth of the strict matches lie farther from their reference than the instrument errs, and most of those are
+other compounds. They count as wrong tags and as wrong formulas although only the reference is wrong.
+`measure_rates.py --max-mass-error Orbitrap/FT=5 QTOF-type=8` leaves them out of every row, CE condition and split, as not
+testable (`reference_mass.py`; ppm, after the shift of each run). The column `reference_ppm` then names the limits, and
+without the option the table is as before. Judged by tags that need no formula, about half or
+more of the references beyond these limits are wrong. Chance matches inside the limit remain. A true match with a large mass error is left out too,
+and there a predicted formula fails more often, so the `predicted` rows look a little better than they are.
+
 How to read the rates: all known spectra passed a library match. They are cleaner than unknown ones and their compounds
 are the well-studied ones, so all rates may look better than they are for unknowns. `wrong` depends on how common the motif is; `fpr` does not.
 
@@ -170,7 +179,8 @@ python tools/ws8_l3si/build_rules_v2.py --v1 <V1 rules> --mined <TSV> --lipid <f
     --lipid-names <JSON> --class-rules <TSV> [--new-lists <JSON of select_lists.py>] --out <rules>
 python tools/ws8_l3si/spectrum_ce.py --units <units.json> --reader <spotce.exe> --work <folder> --out <ce.tsv>
 python tools/ws8_l3si/known_states.py --rules <rules> --units <units.json> --out <states.parquet>
-python tools/ws8_l3si/measure_rates.py --rules <rules> --states <states.parquet> --ce <ce.tsv> ... --out <rates.tsv>
+python tools/ws8_l3si/measure_rates.py --rules <rules> --states <states.parquet> --ce <ce.tsv> ... --out <rates.tsv> \
+    [--max-mass-error Orbitrap/FT=5 QTOF-type=8]
 python -m msdial_spectrum_catalog.cli l3si-annotate --rules <rules> --rates <rates.tsv> --ce <ce.tsv> --out <run dir> \
     --devset <units.json> [--msfinder-run <run dir> ...] [--msemblator-run <run dir> ...] [--workers N] [--skip-done]
 ```
