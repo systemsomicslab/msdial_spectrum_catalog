@@ -1,9 +1,9 @@
 """Mass error of the library reference of each known spectrum, after the shift of its run.
 
-MS-DIAL takes a library match when the precursor lies within a fixed window (0.01 Da in the campaign). At m/z 250 that
-is 40 ppm, so a part of the matches are other compounds that happen to lie in the window. They look like wrong tags, and
-like wrong formulas of MS-FINDER, although the reference is what is wrong. `measure_rates.py --max-mass-error` leaves
-out the spectra whose reference is farther away than the instrument can be.
+A library match is accepted when the precursor lies within a fixed window. 0.01 Da is 40 ppm at m/z 250, so the window
+can hold other compounds. Such a match looks like a wrong tag, or like a wrong predicted formula, although the reference
+is what is wrong. `measure_rates.py --max-mass-error` leaves out the spectra whose reference is farther away than a
+limit given for the instrument class.
 
 The m/z expected is the reference's formula with its precursor type. The shift of a run is the place where most of its
 errors lie close together (`run_shift`), not their median: far references would pull a median.

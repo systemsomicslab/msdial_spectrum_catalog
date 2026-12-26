@@ -65,14 +65,15 @@ For lists under a formula gate the numbers with the library formula are the best
 spectra for MS-FINDER, `known_states.py --msfinder-run` evaluates them as if they were unknown, and
 `measure_rates.py --predicted` adds the `predicted` rows, weighted by the drawing probability.
 
-**Wrong references.** MS-DIAL takes a library match within a fixed window (0.01 Da in the campaign, 40 ppm at m/z 250).
-About a fifth of the strict matches lie farther from their reference than the instrument errs, and most of those are
-other compounds. They count as wrong tags and as wrong formulas although only the reference is wrong.
-`measure_rates.py --max-mass-error Orbitrap/FT=5 QTOF-type=8` leaves them out of every row, CE condition and split, as not
-testable (`reference_mass.py`; ppm, after the shift of each run). The column `reference_ppm` then names the limits, and
-without the option the table is as before. Judged by tags that need no formula, about half or
-more of the references beyond these limits are wrong. Chance matches inside the limit remain. A true match with a large mass error is left out too,
-and there a predicted formula fails more often, so the `predicted` rows look a little better than they are.
+**Mass error of the reference.** A library match is accepted within a fixed window, and at low m/z that can be much wider
+than the error of the instrument: 0.01 Da is 40 ppm at m/z 250. A match far from its reference can be another compound.
+It would count as a wrong tag, or as a wrong formula, although only the reference is wrong.
+`measure_rates.py --max-mass-error Orbitrap/FT=5 QTOF-type=8` counts a known spectrum only if its precursor lies within
+that many ppm of its reference, after the shift of its run (`reference_mass.py`). The others are not testable: they are
+in no row, CE condition or split. The column `reference_ppm` names the limits. Without the option every known spectrum
+counts. The limits are a choice of the user. Chance matches inside them remain, and a true match with a large mass error
+is left out too. A predicted formula fails more often there, so the `predicted` rows can look a little better than they
+are.
 
 How to read the rates: all known spectra passed a library match. They are cleaner than unknown ones and their compounds
 are the well-studied ones, so all rates may look better than they are for unknowns. `wrong` depends on how common the motif is; `fpr` does not.
