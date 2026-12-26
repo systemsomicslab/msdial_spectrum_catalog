@@ -226,7 +226,7 @@ def main() -> None:
                            for tag, motif in motifs.items()},
                    description="L3-SI V2: every frozen motif list and every single ion or loss; local only",
                    grade={"min_right": 0.9, "min_known": 30, "min_compounds": 10, "min_splits": 0.5,
-                          "by_compound": False})
+                          "by_compound": True})
     args.out.write_text(json.dumps(payload, indent=1), encoding="utf-8")
     checked = load_rules(args.out)
     motif_lists = [item for item in checked.lists if item.layer == "motif"]

@@ -123,8 +123,8 @@ the tagged spectra, and an unknown is usually another compound. So the table hol
 | `both_ce_result`, `both_test_*`, `both_range_*` | the same, and also when every compound counts the same |
 
 `test_wrong_compound` and `range_wrong_compound` stand beside the shares of the spectra: draw a compound, then one of its
-spectra that could be tested. `grade.by_compound` in the rule file says which result gives the name: `false` the first,
-`true` the second.
+spectra that could be tested. `grade.by_compound` in the rule file says which result gives the name: `true` the second,
+`false` the first. `build_rules_v2.py` writes `true`: a tag that is right only for the common compounds gets no name.
 
 With 30 independent spectra a tag that is right in 80 % of the cases passes one test by chance in about 4 % of the
 draws, more when its spectra come from few compounds. The interval beside each test says how sure it is.
@@ -169,7 +169,7 @@ tag is a `notice`, or `not_measured` with too few known cases, and `grade_reason
 | `ion_demanded_by_lipid_rule` | circular, and it does not pass for small molecules |
 
 A condition "any" was tested on spectra whose CE is known, so a spectrum without a CE gets no name from it either. This
-is a cautious choice: about 11 % of the representative spectra have no CE, and none of their tags is an `L3-SI`.
+is a cautious choice: none of the tags of such a spectrum is an `L3-SI`.
 
 The settings are part of the rule file.
 
@@ -201,7 +201,7 @@ measured with another rule file is refused.
 
 The text of a tag reads like "Hexose tag (CE 30-40: wrong A % of N spectra, B % of M compounds; missed C % of K;
 right at CE >= X)". Its numbers come from the table. Tables of absences are kept wide, because one row per spectrum and absent
-tag would be over a hundred million rows for the campaign.
+tag would make a table far larger than all others together.
 
 ## V1
 
