@@ -230,6 +230,20 @@ def main(argv=None) -> int:
     l3si_parser.add_argument("--skip-done", action="store_true",
                              help="Leave out units already tagged into --out from the same files and rule file; "
                                   "not with formula runs, whose formulas may be new")
+    l3si_annotate = subparsers.add_parser(
+        "l3si-annotate", help="Write every L3-SI V2 tag of the given units with its measured error rates and grade")
+    l3si_annotate.add_argument("--rules", required=True, help="The local V2 rule file (JSON)")
+    l3si_annotate.add_argument("--rates", required=True, help="Table of error rates measured with this rule file")
+    l3si_annotate.add_argument("--ce", help="Collision energy of each representative spectrum (tools/ws8_l3si/"
+                               "spectrum_ce.py); a spectrum without one never gets the name L3-SI")
+    l3si_annotate.add_argument("--out", required=True, help="Run directory (never under the analysis root)")
+    l3si_annotate.add_argument("--devset", help="As for l3si-tag; without units only the rates and grades are redone")
+    l3si_annotate.add_argument("--units", nargs="*", default=[], help="<unit_key>=<MS-DIAL output dir> pairs")
+    l3si_annotate.add_argument("--only", nargs="*", default=[], help="Restrict to these unit keys")
+    l3si_annotate.add_argument("--msemblator-run", nargs="*", default=[])
+    l3si_annotate.add_argument("--msfinder-run", nargs="*", default=[])
+    l3si_annotate.add_argument("--workers", type=int, default=1, help="1..8")
+    l3si_annotate.add_argument("--skip-done", action="store_true", help="As for l3si-tag")
     l3si_select = subparsers.add_parser(
         "l3si-select", help="List the unidentified spectra that could carry a formula-gated tag, for msfinder_batch")
     l3si_select.add_argument("--rules", required=True)
@@ -293,6 +307,55 @@ def main(argv=None) -> int:
         summary = select(Path(args.rules), units, out, args.max_mz, args.group, args.workers)
         print(json.dumps({key: summary[key] for key in ("units", "units_failed", "listed", "totals")}, indent=2))
         return 1 if summary["units_failed"] else 0
+    if args.command == "l3si-annotate":
+        import sys
+        from pathlib import Path
+
+        from .devset import refuse_analysis_output
+        from .l3si.annotate import ANNOTATOR_VERSION, Rates, annotate, finalize, require_v2
+        from .l3si.rules import load_rules
+        from .l3si.run import split_done, write_run_record
+        from .msemblator_batch import load_units
+
+        out, rules_path, rates_path = Path(args.out), Path(args.rules), Path(args.rates)
+        runs, alone = [Path(run) for run in args.msemblator_run], [Path(run) for run in args.msfinder_run]
+        missing = [str(run) for run in runs if not run.is_dir()]
+        missing += [str(run) for run in alone if not (run / "setup.json").is_file()]
+        try:
+            refuse_analysis_output(out)
+            if missing:
+                raise ValueError(f"not a run directory with formulas: {', '.join(missing)}")
+            if not 1 <= args.workers <= 8:
+                raise ValueError("--workers is 1..8")
+            if args.skip_done and (runs or alone):
+                raise ValueError("--skip-done does not see new formulas; tag without it when formula runs are given")
+            rules = load_rules(rules_path)
+            require_v2(rules)
+            if args.ce and not Path(args.ce).is_file():
+                raise ValueError(f"no such table of collision energies: {args.ce}")
+            Rates(rates_path, rules)   # refuse a foreign table before the long pass
+            if args.devset or args.units:
+                units, _ = load_units(Path(args.devset) if args.devset else None, args.units)
+                unknown = set(args.only) - {unit["unit_key"] for unit in units}
+                if unknown:
+                    raise ValueError(f"--only names units that are not listed: {', '.join(sorted(unknown))}")
+                units = [unit for unit in units if not args.only or unit["unit_key"] in args.only]
+                out.mkdir(parents=True, exist_ok=True)
+                if args.skip_done:
+                    units, done = split_done(rules_path, units, out, ANNOTATOR_VERSION)
+                    print(f"{len(done)} units already tagged, {len(units)} to tag", file=sys.stderr)
+                write_run_record(out, rules_path, units, runs, list(sys.argv[1:] if argv is None else argv),
+                                 devset=Path(args.devset) if args.devset else None, msfinder_runs=alone,
+                                 tool="l3si-v2")
+                for result in annotate(rules_path, units, runs, alone, out, args.workers):
+                    if result["status"] != "ok":
+                        print(f"skipped {result['unit_key']}: {result['reason']}", file=sys.stderr)
+            summary = finalize(rules_path, rates_path, out, Path(args.ce) if args.ce else None)
+        except (FileNotFoundError, ValueError) as error:
+            parser.error(str(error))
+        print(json.dumps({key: summary[key] for key in ("rules_version", "rules_sha256", "rates_sha256", "totals")},
+                         indent=2))
+        return 0
     if args.command in ("l3si-tag", "l3si-finalize"):
         import sys
         from pathlib import Path

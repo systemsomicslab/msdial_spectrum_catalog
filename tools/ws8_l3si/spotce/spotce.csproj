@@ -1,0 +1,18 @@
+<!-- dotnet build -p:MsdialConsole=<folder of an MS-DIAL Console build> -o <folder>; the other DLLs of that folder must lie beside spotce.exe -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>spotce</AssemblyName>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Common"><HintPath>$(MsdialConsole)\Common.dll</HintPath><Private>true</Private></Reference>
+    <Reference Include="CommonStandard"><HintPath>$(MsdialConsole)\CommonStandard.dll</HintPath><Private>true</Private></Reference>
+    <Reference Include="MsdialCore"><HintPath>$(MsdialConsole)\MsdialCore.dll</HintPath><Private>true</Private></Reference>
+    <Reference Include="MessagePack"><HintPath>$(MsdialConsole)\MessagePack.dll</HintPath><Private>true</Private></Reference>
+    <Reference Include="MessagePack.Annotations"><HintPath>$(MsdialConsole)\MessagePack.Annotations.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+</Project>

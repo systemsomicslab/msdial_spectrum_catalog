@@ -44,6 +44,32 @@ def could_fire(tag_list: TagList, context: FormulaContext, shift: float = 0.0, f
                    for position, (kind, formula) in enumerate(rule.items)) for rule in tag_list.rules)
 
 
+def any_item(tag_list: TagList, context: FormulaContext, precursor_ppm: float = 5.0) -> bool:
+    """Whether a peak lies at one item of the list at least, whatever the formula and the other item of its rule."""
+    spectrum = context.s
+    polarity = "POS" if spectrum.mode == "pos" else "NEG"
+    for rule in tag_list.rules:
+        if rule.polarity not in ("any", polarity):
+            continue
+        for kind, value in rule.items:
+            wide = 0.0
+            if tag_list.family == "formula":
+                target = ion_mz(value, spectrum.mode) if kind == "pi" else spectrum.precursor_mz - mass(value)
+                wide = 0.0 if kind == "pi" else precursor_ppm * 1e-6 * spectrum.precursor_mz
+            else:
+                target = spectrum.precursor_mz - value if kind == "nl" else value
+            for k in range(bisect_left(spectrum.mzs, target - 0.05), bisect_right(spectrum.mzs, target + 0.05)):
+                if tag_list.family == "formula":
+                    near = context.tol[k] + wide
+                elif kind == "nl":
+                    near = tag_list.windows["loss_da"] + tag_list.windows["loss_ppm"] * 1e-6 * spectrum.precursor_mz
+                else:
+                    near = tag_list.windows["ion_da"]
+                if spectrum.rel32[k] >= f32(SECOND_ITEM_MIN) and abs(spectrum.mzs[k] - target) <= near:
+                    return True
+    return False
+
+
 def select_unit(rules: RuleSet, unit: dict, max_mz: float) -> tuple[list, dict]:
     """Alignment IDs of the unit's unidentified spectra that could carry a tag or fire a decoy, and the counts."""
     counts = {"unidentified_with_adduct": 0, "real": 0, "decoy_only": 0, "above_max_mz": 0}

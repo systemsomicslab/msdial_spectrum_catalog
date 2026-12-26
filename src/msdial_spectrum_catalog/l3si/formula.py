@@ -49,19 +49,21 @@ def parse_formula(text: str) -> Vector | None:
     return tuple(counts)
 
 
+# What the precursor type adds to the neutral formula. MS-DIAL and the public libraries spell some types differently.
+ADDUCT_ATOMS = {"[M+H]+": {"H": 1}, "[M-H]-": {"H": -1}, "[M+Na]+": {"Na": 1}, "[M]+": {},
+                "[M+NH4]+": {"N": 1, "H": 4}, "[M+K]+": {"K": 1}, "[M+Cl]-": {"Cl": 1},
+                "[M+CHO2]-": {"C": 1, "H": 1, "O": 2}, "[M+FA-H]-": {"C": 1, "H": 1, "O": 2},
+                "[M+HCOO]-": {"C": 1, "H": 1, "O": 2}, "[M+CH3COO]-": {"C": 2, "H": 3, "O": 2},
+                "[M+Hac-H]-": {"C": 2, "H": 3, "O": 2}}
+
+
 def ion_formula(neutral: Vector | None, adduct: str) -> Vector | None:
-    """Ion formula for [M+H]+, [M-H]-, [M+Na]+ or [M]+; None when the result has a negative count."""
-    if neutral is None:
+    """Ion formula for a precursor type of ADDUCT_ATOMS; None for another type or a negative count."""
+    if neutral is None or adduct not in ADDUCT_ATOMS:
         return None
     counts = list(neutral)
-    if adduct == "[M+H]+":
-        counts[H_INDEX] += 1
-    elif adduct == "[M-H]-":
-        counts[H_INDEX] -= 1
-    elif adduct == "[M+Na]+":
-        counts[INDEX["Na"]] += 1
-    elif adduct != "[M]+":
-        return None
+    for element, n in ADDUCT_ATOMS[adduct].items():
+        counts[INDEX[element]] += n
     if min(counts) < 0:
         return None
     return tuple(counts)

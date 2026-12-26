@@ -1,0 +1,112 @@
+{
+  "comment": "Ions and losses that select_lists.py tries for each motif and precursor type, beside those of motif-definitions.json and the sugar losses it builds. pi: product-ion formula, nl: neutral-loss formula (without the adduct's own atoms). Fragments described in the literature and their direct variants (one water more or less, two sugars instead of one), written down before any count, except the wide motifs sulfur_oxide, purine and polyol and the positive ions of p_oxyacid: they were added after the wrong compounds of the narrower lists had been looked at, in the half of the known compounds that does not test the lists.",
+  "references": {
+    "flavonoid glycosides, sugar losses and Y/Z ions": "10.1002/jms.585",
+    "conjugates: glucosides, malonylglucosides, glucuronides, sulfates": "10.1016/j.chroma.2004.08.165",
+    "glycerophosphocholines, protonated": "10.1016/S1044-0305(03)00064-3",
+    "glycerophosphocholines, sodiated": "10.1016/S1044-0305(03)00068-0",
+    "glycerophosphoethanolamines": "10.1002/(SICI)1096-9888(200005)35:5<595::AID-JMS965>3.0.CO;2-D",
+    "glucosinolates": "10.1002/pca.983; 10.1021/ac100703w"
+  },
+  "sugar_ions": {
+    "pos": {
+      "hexose": ["C6H11O5", "C6H9O4", "C6H7O3", "C4H5O2", "C5H5O2", "C12H21O10", "C12H19O9", "C12H21O9", "C18H31O15", "C18H31O14", "C11H19O9"],
+      "deoxyhexose": ["C6H11O4", "C6H9O3", "C12H21O9"],
+      "pentose": ["C5H9O4", "C5H7O3", "C5H5O2", "C11H19O9"],
+      "hexuronide": ["C6H9O6", "C6H7O5", "C6H5O4"]
+    },
+    "neg": {
+      "hexose": ["C6H11O6", "C6H9O5", "C6H7O5", "C12H21O11", "C12H19O10", "C12H21O10", "C12H19O9", "C11H19O10", "C11H17O9", "C8H13O7", "C4H7O4", "C3H5O3", "C4H5O3", "C5H7O3", "C6H11O9S", "C6H11O8S2", "C6H11O5S", "C6H9O8S"],
+      "deoxyhexose": ["C6H11O5", "C6H9O4", "C12H21O10"],
+      "pentose": ["C5H9O5", "C5H7O4", "C11H19O10"],
+      "hexuronide": ["C6H9O7", "C6H7O6", "C5H5O3", "C4H5O2"]
+    },
+    "sodiated": {
+      "hexose": ["C6H10O5Na", "C6H12O6Na", "C12H20O10Na", "C12H22O11Na", "C12H20O9Na", "C12H22O10Na", "C11H18O9Na", "C11H20O10Na", "C18H30O15Na", "C18H30O14Na"],
+      "deoxyhexose": ["C6H10O4Na", "C6H12O5Na", "C12H20O9Na", "C12H22O10Na"],
+      "pentose": ["C5H8O4Na", "C5H10O5Na", "C11H18O9Na", "C11H20O10Na"],
+      "hexuronide": ["C6H8O6Na", "C6H10O7Na"]
+    }
+  },
+  "cross_ring_losses": ["C4H8O4", "C3H6O3", "C5H10O5", "C8H16O8", "C7H14O7"],
+  "head_groups": {
+    "phosphocholine": {
+      "pos.Na": ["nl:C3H9N", "nl:C5H14NO4P", "nl:C5H13NO4PNa", "pi:C2H5O4PNa", "pi:C5H12N", "pi:C5H15NO4P"],
+      "pos.H": ["nl:C5H14NO4P", "nl:C3H9N", "pi:C5H12N", "pi:C5H14NO", "pi:C2H6O4P", "pi:C8H21NO6P"],
+      "neg.formate": ["nl:CH2", "pi:C4H11NO4P", "pi:C7H15NO5P"],
+      "neg.acetate": ["nl:CH2", "pi:C4H11NO4P", "pi:C7H15NO5P"]
+    },
+    "trimethylammonium": {
+      "pos.Na": ["nl:C3H9N", "nl:C5H14NO4P", "nl:C5H13NO4PNa", "pi:C2H5O4PNa", "pi:C5H12N"],
+      "pos.H": ["nl:C3H9N", "pi:C5H15NO4P", "pi:C5H14NO", "pi:C5H12N", "pi:C3H10N", "pi:C7H14NO2", "pi:C10H22NO5", "pi:C8H21NO6P"],
+      "neg.formate": ["nl:CH2", "pi:C4H11NO4P"],
+      "neg.acetate": ["nl:CH2", "pi:C4H11NO4P"]
+    },
+    "phosphoethanolamine": {
+      "pos.H": ["nl:C2H8NO4P", "nl:C2H5N"],
+      "pos.Na": ["nl:C2H5N", "nl:C2H8NO4P", "nl:C2H7NO4PNa", "pi:C2H8NO4PNa"],
+      "neg.H": ["pi:C2H7NO4P", "pi:C5H11NO5P", "pi:C5H13NO6P", "nl:C2H7NO"]
+    },
+    "phosphate": {
+      "pos.H": ["nl:H3O4P", "nl:HO3P", "nl:C2H8NO4P", "nl:C3H9O6P", "nl:C3H7O5P", "nl:C3H12NO6P", "nl:C3H8NO6P", "nl:C6H13O9P", "nl:C6H16NO9P", "pi:H4O4P", "pi:H2O3P", "pi:C5H15NO4P", "pi:C2H9NO4P", "pi:C5H8O6P", "pi:C5H10O7P", "pi:C6H12O8P", "pi:C10H15N5O7P", "pi:C9H15N3O8P"],
+      "pos.Na": ["nl:H3O4P", "nl:HO3P", "nl:C3H9N", "nl:C5H14NO4P", "nl:C2H5N", "nl:C2H8NO4P", "pi:H3O4PNa", "pi:C2H5O4PNa", "pi:H2O3PNa"],
+      "pos.NH4": ["nl:H3O4P", "nl:C3H9O6P", "nl:C6H13O9P", "nl:C3H7O5P"],
+      "neg.H": ["pi:O3P", "pi:H2O4P", "pi:C3H6O5P", "pi:C3H8O6P", "pi:HO6P2", "pi:H3O7P2", "nl:HO3P", "nl:H3O4P", "pi:C5H8O7P", "pi:C5H6O6P", "pi:C6H10O8P", "pi:C6H8O7P", "pi:C2H7NO4P"],
+      "neg.formate": ["pi:O3P", "pi:H2O4P", "pi:C4H11NO4P", "pi:C3H6O5P"],
+      "neg.acetate": ["pi:O3P", "pi:H2O4P", "pi:C4H11NO4P", "pi:C3H6O5P"]
+    },
+    "sulfate": {
+      "neg.H": ["pi:HO4S", "pi:O3S", "nl:O3S", "nl:H2O4S", "pi:O4S"],
+      "pos.H": ["nl:O3S", "nl:H2O4S"],
+      "pos.Na": ["nl:O3S", "nl:NaHO4S", "pi:HO4SNa2"]
+    },
+    "sulfo": {
+      "neg.H": ["pi:HO4S", "pi:O3S", "nl:O3S", "pi:O4S", "pi:HO3S", "nl:O2S", "pi:O2S"],
+      "pos.H": ["nl:O3S", "nl:H2O4S", "nl:H2O3S"]
+    },
+    "glycerophosphate": {
+      "neg.H": ["pi:C3H6O5P", "pi:C3H8O6P"],
+      "pos.H": ["nl:C3H9O6P", "nl:C3H7O5P", "pi:C3H8O5P"]
+    },
+    "hexuronide": {
+      "neg.H": ["pi:C6H7O6", "pi:C5H5O3", "nl:C6H8O6", "pi:C4H5O2", "pi:C5H3O3", "pi:C3H3O2"]
+    },
+    "taurine": {
+      "neg.H": ["pi:C2H6NO3S", "pi:C2H3O3S", "pi:HO3S", "pi:O3S"],
+      "pos.H": ["pi:C2H8NO3S", "nl:C2H7NO3S"]
+    },
+    "carnitine_backbone": {
+      "pos.H": ["pi:C4H5O2", "pi:C7H14NO2", "nl:C3H9N", "pi:C3H10N", "pi:C2H5O2", "pi:C7H16NO3"]
+    },
+    "indole": {
+      "pos.H": ["pi:C9H8N", "pi:C10H10N", "pi:C8H7N", "pi:C8H7", "pi:C10H8N", "pi:C11H8NO", "pi:C11H10N", "pi:C10H9NO", "pi:C9H7N"],
+      "neg.H": ["pi:C8H6N", "pi:C9H8N"]
+    },
+    "adenine": {
+      "pos.H": ["pi:C5H6N5", "pi:C5H3N4", "pi:C4H4N3", "nl:C5H5N5"],
+      "neg.H": ["pi:C5H4N5"]
+    },
+    "sphingoid_base": {
+      "pos.H": ["pi:C18H34N", "pi:C18H36NO", "pi:C17H34N", "pi:C18H36N", "pi:C18H38NO", "pi:C18H32N"]
+    },
+    "p_oxyacid": {
+      "pos.H": ["nl:H3O4P", "nl:HO3P", "nl:C2H8NO4P", "nl:C3H9O6P", "nl:C3H7O5P", "nl:C3H12NO6P", "nl:C3H8NO6P", "nl:C6H13O9P", "nl:C6H16NO9P", "pi:H4O4P", "pi:H2O3P", "pi:C5H15NO4P", "pi:C2H9NO4P", "pi:C5H8O6P", "pi:C5H10O7P", "pi:C6H12O8P", "pi:C10H15N5O7P", "pi:C9H15N3O8P"],
+      "pos.Na": ["nl:H3O4P", "nl:HO3P", "nl:C3H9N", "nl:C5H14NO4P", "nl:C2H5N", "nl:C2H8NO4P", "pi:H3O4PNa", "pi:C2H5O4PNa", "pi:H2O3PNa"],
+      "pos.NH4": ["nl:H3O4P", "nl:C3H9O6P", "nl:C6H13O9P", "nl:C3H7O5P"]
+    },
+    "sulfur_oxide": {
+      "neg.H": ["pi:HO4S", "pi:O3S", "nl:O3S", "pi:O4S", "pi:HO3S", "nl:O2S", "pi:O2S", "pi:H2NO2S", "pi:CH3O2S"],
+      "pos.H": ["nl:O3S", "nl:H2O4S", "nl:H2O3S", "nl:O2S", "nl:H2O2S", "nl:H3NO2S", "nl:CH4O2S"]
+    },
+    "purine": {
+      "pos.H": ["pi:C5H6N5", "pi:C5H6N5O", "pi:C5H5N4O", "pi:C5H5N4O2", "pi:C5H3N4", "pi:C5H3N4O", "pi:C4H4N3"],
+      "neg.H": ["pi:C5H4N5", "pi:C5H4N5O", "pi:C5H3N4O", "pi:C5H3N4O2"]
+    },
+    "polyol": {
+      "pos.H": ["nl:C8H13NO5", "nl:C8H15NO6", "pi:C8H14NO5", "pi:C8H12NO4", "pi:C7H8NO2", "nl:C11H17NO8"],
+      "pos.Na": ["nl:C8H13NO5", "nl:C11H17NO8"],
+      "pos.NH4": ["nl:C8H13NO5"],
+      "neg.H": ["nl:C8H13NO5", "nl:C11H17NO8", "pi:C11H16NO8", "nl:C4H8O4", "nl:C3H6O3"]
+    }
+  }
+}
