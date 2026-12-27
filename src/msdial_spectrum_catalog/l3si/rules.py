@@ -19,7 +19,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .formula import ADDUCT_ATOMS, Vector, parse_formula
+from .formula import ADDUCT_ATOMS, INDEX, Vector, parse_formula
 
 SECOND_ITEM_MIN = 0.01
 ISOTOPE_SHIFTS = ((1.003355, "C"), (1.995796, "S"), (1.997050, "Cl"), (2.006710, "C"))
@@ -68,7 +68,8 @@ class RuleSet:
     decoy_shifts: tuple
     emission: dict
     lists: tuple
-    grade: dict = field(default_factory=dict)     # V2: min_right, min_known, min_compounds, min_splits, by_compound
+    grade: dict = field(default_factory=dict)     # V2: min_right, min_known, min_compounds, min_splits, by_compound,
+                                                  # withheld (see _check_withheld)
     motifs: dict = field(default_factory=dict)    # V2: {motif: {name, short, smarts}}
     left_out: tuple = ()                          # V2: tags that have no rule, with the reason
 
@@ -136,6 +137,38 @@ def _parse_list(raw: dict) -> TagList:
                    info=dict(raw.get("info", {})))
 
 
+GRADE_REASONS = ("above_line", "too_few_known_cases", "below_line", "unstable_ce_condition", "no_ce",
+                 "outside_ce_condition", "below_line_on_this_instrument", "below_line_for_lipids",
+                 "ion_demanded_by_lipid_rule")
+WITHHELD_SOURCES = ("library", "predicted", "none")
+_WITHHELD_KEYS = {"reason", "note", "elements", "motifs", "modes", "formula_sources"}
+
+
+def _check_withheld(entries, motifs: set) -> None:
+    """`grade.withheld` names groups of tags whose measured error rate does not hold, so that they keep their tag but
+    not the name. Each entry has a `reason` (written as grade_reason), a `note` for the reader, and at least one of
+    `elements` (any of them in the first formula of the spectrum or in the one the tag used) and `motifs`. `modes` and
+    `formula_sources` (of the spectrum) limit it further. All conditions of an entry must hold."""
+    if not isinstance(entries, list):
+        raise RuleFileError("grade.withheld is a list")
+    seen: set = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) - _WITHHELD_KEYS:
+            raise RuleFileError(f"an entry of grade.withheld takes only {', '.join(sorted(_WITHHELD_KEYS))}")
+        if not entry.get("reason") or not entry.get("note"):
+            raise RuleFileError("an entry of grade.withheld needs a reason and a note")
+        name = entry["reason"]
+        if name in GRADE_REASONS or name in seen:
+            raise RuleFileError(f"withheld {name}: the reason is used already")
+        seen.add(name)
+        if not entry.get("elements") and not entry.get("motifs"):
+            raise RuleFileError(f"withheld {name}: needs elements or motifs")
+        for key, allowed in (("elements", set(INDEX)), ("motifs", motifs), ("modes", {"pos", "neg"}),
+                             ("formula_sources", set(WITHHELD_SOURCES))):
+            if key in entry and (not isinstance(entry[key], list) or not entry[key] or set(entry[key]) - allowed):
+                raise RuleFileError(f"withheld {name}: {key} is a list of {', '.join(sorted(allowed))}")
+
+
 def load_rules(path: Path) -> RuleSet:
     data = path.read_bytes()
     raw = json.loads(data.decode("utf-8"))
@@ -158,6 +191,7 @@ def load_rules(path: Path) -> RuleSet:
     grade = dict(raw.get("grade", {}))
     if grade and not {"min_right", "min_known", "min_compounds", "min_splits"} <= set(grade):
         raise RuleFileError("grade needs min_right, min_known, min_compounds and min_splits")
+    _check_withheld(grade.get("withheld", []), {motif for item in lists for motif in item.motifs})
     return RuleSet(version=raw["rules_version"], sha256=hashlib.sha256(data).hexdigest(),
                    formula_tolerance={k: (float(v["T_mda"]), float(v["R_ppm"]))
                                       for k, v in raw["formula_tolerance"].items()},

@@ -23,6 +23,8 @@ Grade of a present tag:
 - `L3-SI`: the condition of the tag passed its test, the CE of the spectrum is known and meets it, and the tag is not
   below the line on this instrument class. A lipid number does not count alone when the LBM2 rule of a class demands an
   ion of the tag: the small-molecule numbers must pass too;
+- a group listed in `grade.withheld` of the rule file keeps its tags but not the name, with the reason given there. It is
+  for tags whose error rate was measured on spectra unlike them;
 - `notice`: every other measured tag; `not_measured`: too few known cases. `grade_reason` says why.
 """
 
@@ -36,13 +38,13 @@ from pathlib import Path
 
 from ..parsers import sha256_file
 from .evaluate import NOT_TESTABLE, PRESENT, evaluate, matched_items, scan_start
-from .formula import ion_mz, mass
+from .formula import ELEMENTS, ion_mz, mass
 from .match import decoy_formula, decoy_mass, usable_formula_shifts, usable_mass_shifts
 from .rules import RuleSet, TagList, load_rules, ms2_analyser
-from .run import _median, _stratum, _write_unit_json, gather_formulas
+from .run import _median, _stratum, _write_unit_json, formulas_sha256, gather_formulas
 from .sources import input_stat, read_unit, unit_metadata
 
-ANNOTATOR_VERSION = 3   # continues TAGGER_VERSION of V1
+ANNOTATOR_VERSION = 4   # continues TAGGER_VERSION of V1; 4: formula elements, formulas_sha256
 STATE_CODES = {"present": "1", "absent": "0", "adduct": "a", "no_formula": "f", "below_scan_start": "s",
                "nominal_mass": "m", "formula_too_large": "g", "other ion mode": ""}
 STATE_MEANINGS = {
@@ -55,7 +57,8 @@ SPECTRUM_COLUMNS = ("unit_key", "alignment_id", "mode", "precursor_type", "precu
                     "formula_source")
 ITEM_COLUMNS = ("item", "expected_mz", "observed_mz", "error_mda", "error_ppm", "relative_intensity")
 PRESENT_COLUMNS = ("unit_key", "alignment_id", "tag_id", "layer", "motif", "mode", "acquisition", "tier",
-                   "formula_source", "formula_rank", "k", "rule_index", *ITEM_COLUMNS, "within_tolerance")
+                   "formula_source", "formula_rank", "k", "rule_index", *ITEM_COLUMNS, "within_tolerance",
+                   "spectrum_formula_source", "formula_elements")
 RATE_COLUMNS = ("wrong", "wrong_n", "wrong_compound", "wrong_compound_n", "fpr", "missed", "missed_n",
                 "missed_compound", "missed_compound_n")
 # spectra with 5 fragment peaks or more; what the scan-start proxy takes out, and the missed rate if it is not used
@@ -82,7 +85,8 @@ def annotate_unit(rules: RuleSet, unit: dict, formulas: dict, out: Path) -> dict
     meta = unit_metadata(unit)
     tclass = meta["instrument_class"]
     summary = {"unit_key": key, "tagger_version": ANNOTATOR_VERSION, "rules_version": rules.version,
-               "rules_sha256": rules.sha256, "acquisition": meta["acquisition"], "instrument": meta["instrument"],
+               "rules_sha256": rules.sha256, "formulas_sha256": formulas_sha256(formulas, key),
+               "acquisition": meta["acquisition"], "instrument": meta["instrument"],
                "header_models": meta["header_models"], "instrument_class": tclass,
                "ms2_analyser": ms2_analyser(meta["header_models"], meta["instrument"]), "status": "ok",
                "eligible": {}, "fired": {}, "decoys": {}, "decoys_not_fired": {}, "states": {}}
@@ -123,7 +127,7 @@ def annotate_unit(rules: RuleSet, unit: dict, formulas: dict, out: Path) -> dict
                 counts = summary["states"].setdefault(tag_list.list_id, {})
                 counts[result.reason or result.state] = counts.get(result.reason or result.state, 0) + 1
                 if result.state == PRESENT:
-                    present.writerow(_present_row(rules, tag_list, item, key, meta, result))
+                    present.writerow(_present_row(rules, tag_list, item, key, meta, result, source, neutral))
                 if tag_list.layer == "motif":
                     _count_decoys(summary, tag_list, item, meta["acquisition"], result, shared,
                                   shifts[tag_list.list_id])
@@ -132,14 +136,21 @@ def annotate_unit(rules: RuleSet, unit: dict, formulas: dict, out: Path) -> dict
     return summary
 
 
-def _present_row(rules, tag_list, item, key, meta, result) -> dict:
+def formula_elements(neutral: list | None, rank: int | None) -> str:
+    """The elements of the first formula of a spectrum and of the one a tag used, such as "C H O P"."""
+    chosen = [neutral[0], neutral[rank - 1] if rank else None] if neutral else []
+    return " ".join(name for i, name in enumerate(ELEMENTS) if any(v is not None and v[i] for v in chosen))
+
+
+def _present_row(rules, tag_list, item, key, meta, result, source, neutral) -> dict:
     found = matched_items(rules, tag_list, item, meta["instrument_class"], result)
     return {"unit_key": key, "alignment_id": item.alignment_id, "tag_id": tag_list.list_id,
             "layer": tag_list.layer, "motif": tag_list.motifs[0], "mode": item.mode,
             "acquisition": meta["acquisition"], "tier": item.tier, "formula_source": result.source,
             "formula_rank": result.fire.rank or "", "k": result.k or "", "rule_index": result.fire.rule_index,
             **{column: ";".join(str(entry[column]) for entry in found) for column in ITEM_COLUMNS},
-            "within_tolerance": int(all(entry["within_tolerance"] for entry in found))}
+            "within_tolerance": int(all(entry["within_tolerance"] for entry in found)),
+            "spectrum_formula_source": source, "formula_elements": formula_elements(neutral, result.fire.rank)}
 
 
 def _count_decoys(summary, tag_list, item, acquisition, result, shared, shifts) -> None:
@@ -172,9 +183,11 @@ def _job(args):
 
 
 def annotate(rules_path: Path, units: list, msemblator_runs: list, msfinder_runs: list, out: Path,
-             workers: int = 1) -> list:
+             workers: int = 1, formulas: dict | None = None) -> list:
+    """Pass 1 of the units. `formulas` is the result of `gather_formulas` where the caller has it already."""
     require_v2(load_rules(rules_path))
-    formulas = gather_formulas(units, msemblator_runs, msfinder_runs, out)
+    if formulas is None:
+        formulas = gather_formulas(units, msemblator_runs, msfinder_runs, out)
     by_unit: dict = {}
     for key, value in formulas.items():
         by_unit.setdefault(key[0], {})[key] = value
@@ -249,9 +262,21 @@ def verdict(row: dict | None, grade: dict, ce: float | None, tclass: str) -> str
     return "above_line"
 
 
+def withheld(grade: dict, motif: str, mode: str, spectrum_source: str, elements: str) -> dict | None:
+    """The first entry of `grade.withheld` that takes the name from this tag, or None."""
+    source = spectrum_source if spectrum_source in ("library", "none") else "predicted"
+    here = set(elements.split())
+    for entry in grade.get("withheld", ()):
+        if ("elements" not in entry or here & set(entry["elements"])) and motif in entry.get("motifs", (motif,)) \
+                and mode in entry.get("modes", (mode,)) and source in entry.get("formula_sources", (source,)):
+            return entry
+    return None
+
+
 def grade_tag(rates: Rates, grade: dict, tag_id: str, motif: str, mode: str, tier: str, source: str,
-              ce: float | None, tclass: str):
-    """(set used, its row or None, grade, reason)."""
+              ce: float | None, tclass: str, spectrum_source: str = "", elements: str = ""):
+    """(set used, its row or None, grade, reason). `source` is that of the tag (none for a mass list),
+    `spectrum_source` that of the spectrum; `elements` as from `formula_elements`."""
     predicted = source if source in ("library", "none") else "predicted"
     rows = {known: rates.get(tag_id, motif, mode, known, predicted) for known in ("small", "lipid")}
     found = {known: verdict(row, grade, ce, tclass) for known, row in rows.items()}
@@ -262,6 +287,8 @@ def grade_tag(rates: Rates, grade: dict, tag_id: str, motif: str, mode: str, tie
             reason = "ion_demanded_by_lipid_rule"
         elif tier not in ("LBM2", "VS21 strict") and found["lipid"] not in ("above_line", "too_few_known_cases"):
             reason = "below_line_for_lipids"
+    if reason == "above_line":
+        reason = (withheld(grade, motif, mode, spectrum_source or source, elements) or {}).get("reason", reason)
     name = {"above_line": "L3-SI", "too_few_known_cases": "not_measured"}.get(reason, "notice")
     return known, rows[known], name, reason
 
@@ -286,9 +313,10 @@ def _percent(row: dict, name: str, unit: str = "") -> str:
     return f"{100 * float(row[name]):.0f} % of {int(float(row[name + '_n'])):,}{unit}"
 
 
-def tag_text(tag_list: TagList, short: str, row: dict | None, scope: str = "all", needed: str = "") -> str:
+def tag_text(tag_list: TagList, short: str, row: dict | None, scope: str = "all", needed: str = "",
+             note: str = "") -> str:
     """Such as "Hexose tag (CE 30-40: wrong 18 % of 512 spectra, 25 % of 180 compounds; missed 83 % of 2,447; right at
-    any CE)". The share of the compounds counts every compound the same."""
+    any CE)". The share of the compounds counts every compound the same. `note` says why the name is withheld."""
     name = f"{short} tag" if tag_list.layer == "motif" else f"{tag_list.name}, {short.lower()}"
     parts = []
     if row and row.get("wrong"):
@@ -301,6 +329,8 @@ def tag_text(tag_list: TagList, short: str, row: dict | None, scope: str = "all"
         return f"{name} (no known cases)"
     parts[0] = f"{'all CE' if scope == 'all' else 'CE ' + scope}: {parts[0]}"
     parts.append("no CE condition" if not needed else "right at any CE" if needed == "any" else f"right at CE {needed}")
+    if note:
+        parts.append(f"name withheld: {note}")
     return f"{name} ({'; '.join(parts)})"
 
 
@@ -324,6 +354,7 @@ def finalize(rules_path: Path, rates_path: Path, out: Path, ce_path: Path | None
     counts: dict = {}
     reasons: dict = {}
     graded: dict = {}
+    notes = {entry["reason"]: entry["note"] for entry in rules.grade.get("withheld", ())}
     with_l3si = tagged = tagged_with_ce = 0
     for unit in units:
         if unit["status"] != "ok":
@@ -340,7 +371,8 @@ def finalize(rules_path: Path, rates_path: Path, out: Path, ce_path: Path | None
                 ce, unit_of_ce, note = here.get(row["alignment_id"], (None, "", "not in the CE table"))
                 seen[row["alignment_id"]] = ce is not None
                 case = (row["tag_id"], row["motif"], row["mode"], row["tier"] if row["tier"] in ("LBM2", "VS21 strict")
-                        else "", row["formula_source"], ce, unit["instrument_class"])
+                        else "", row["formula_source"], ce, unit["instrument_class"], row["spectrum_formula_source"],
+                        row["formula_elements"])
                 if case not in graded:
                     known, found, grade, reason = grade_tag(rates, rules.grade, *case)
                     near, scope = rates_at(rates, found, ce, rules.grade)
@@ -349,7 +381,7 @@ def finalize(rules_path: Path, rates_path: Path, out: Path, ce_path: Path | None
                         "rate_set": known, "rate_ce": scope, **{c: near.get(c, "") for c in RATE_COLUMNS},
                         "ce_condition": condition_text(found), **{c: (found or {}).get(c, "") for c in TEST_COLUMNS},
                         "grade": grade, "grade_reason": reason,
-                        "text": tag_text(tag_list, short, near, scope, condition_text(found))}
+                        "text": tag_text(tag_list, short, near, scope, condition_text(found), notes.get(reason, ""))}
                 stratum = strata.get(_stratum(row["tag_id"], row["mode"], row["acquisition"], row["formula_source"]))
                 writer.writerow({**row, **graded[case], "ms2_analyser": unit["ms2_analyser"],
                                  "ce": "" if ce is None else f"{ce:g}", "ce_unit": unit_of_ce, "ce_note": note,
