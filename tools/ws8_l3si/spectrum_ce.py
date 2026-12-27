@@ -49,6 +49,12 @@ def used_energy(value: str, several: str, acquisition: str, instrument_class: st
     return ce, unit + " mean of steps" * stepped, ""
 
 
+def readable(path: Path) -> str:
+    """The path in the form that .NET opens beyond 259 characters; Windows opens no longer one otherwise."""
+    text = str(path)
+    return "\\\\?\\" + text if len(text) > 240 and text[1:3] == ":\\" else text   # the reader adds "_PeakProperties"
+
+
 def read(units: list, reader: Path, work: Path) -> dict:
     """Run the reader over the units without a table; {unit_key: error} of those that failed."""
     jobs, failed = [], {}
@@ -58,7 +64,7 @@ def read(units: list, reader: Path, work: Path) -> dict:
             continue
         found = list(output.rglob(f"{latest_alignment_stem(output)}.arf2"))
         if len(found) == 1:
-            jobs.append(f"{key}\t{found[0]}\t{work / (key + '.tsv')}\n")
+            jobs.append(f"{key}\t{readable(found[0])}\t{work / (key + '.tsv')}\n")
         else:
             failed[key] = f"{len(found)} alignment files"
 

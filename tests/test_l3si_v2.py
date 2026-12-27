@@ -557,7 +557,10 @@ class RateTest(unittest.TestCase):
         self.assertEqual(condition(right, ce, code, names, GRADE, self.tool.share, each)["ce_result"], "no")
 
     def test_energies_that_are_not_the_one_of_the_spectrum_stay_empty(self):
-        from spectrum_ce import used_energy
+        from spectrum_ce import readable, used_energy
+        deep = "F:\\" + "a" * 238
+        self.assertEqual([readable(text) for text in (deep, deep[:240], "/" + "a" * 300)],
+                         ["\\\\?\\" + deep, deep[:240], "/" + "a" * 300])
         orbitrap, tof = ("Orbitrap/FT", "Q Exactive"), ("QTOF-type", "TripleTOF 6600")
         self.assertEqual(used_energy("30", "30", "DDA", *orbitrap), (30.0, "NCE", ""))
         self.assertEqual(used_energy("27.5", "27.5", "DDA", *orbitrap)[1], "NCE mean of steps")
