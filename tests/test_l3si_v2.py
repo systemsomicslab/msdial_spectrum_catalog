@@ -16,13 +16,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import test_l3si as v1  # noqa: E402
 
-from msdial_spectrum_catalog.l3si.annotate import (Rates, annotate, ce_bin, finalize, grade_tag, rates_at,  # noqa: E402
-                                                   tag_text)
+from msdial_spectrum_catalog.l3si.annotate import (ANNOTATOR_VERSION, Rates, annotate, ce_bin,  # noqa: E402
+                                                   finalize, formula_elements, grade_tag, rates_at, tag_text)
 from msdial_spectrum_catalog.l3si.evaluate import (ABSENT, NOT_TESTABLE, PRESENT, evaluate, matched_items,  # noqa: E402
                                                    scan_start)
 from msdial_spectrum_catalog.l3si.formula import ion_mz, parse_formula  # noqa: E402
 from msdial_spectrum_catalog.l3si.rules import RuleFileError, load_rules  # noqa: E402
-from msdial_spectrum_catalog.l3si.run import run_pass1  # noqa: E402
+from msdial_spectrum_catalog.l3si.run import gather_formulas, run_pass1, split_done  # noqa: E402
 from msdial_spectrum_catalog.l3si.sources import UnitSpectrum  # noqa: E402
 
 TOOLS = HERE.parent / "tools" / "ws8_l3si"
@@ -194,6 +194,58 @@ class GradeTest(RuleTestCase):
         both = dataclasses.replace(self.rules, grade={**GRADE, "by_compound": True})
         self.assertEqual(grade_tag(Rates(path, both), *case)[2:], ("notice", "below_line"))
 
+    def test_the_name_is_withheld_from_a_group_of_the_rule_file(self):
+        rows = [self.small(0.05, 500, source=source) for source in ("library", "predicted")]
+        rates = Rates(rate_file(self.root / "rates.tsv", self.rules, rows), self.rules)
+        halogen = {"reason": "halogen", "note": "n", "elements": ["F", "Cl", "Br", "I"],
+                   "formula_sources": ["predicted"]}
+        motif = {"reason": "chance", "note": "n", "motifs": ["hexose"], "modes": ["pos"]}
+
+        def grade(entries, source="msfinder", elements="C H O", ce=30.0, mode="pos"):
+            return grade_tag(rates, {**GRADE, "withheld": entries}, "hexose.pos.t", "hexose", mode, "", source, ce,
+                             "Orbitrap/FT", source, elements)[2:]
+
+        named = ("L3-SI", "above_line")
+        self.assertEqual(grade([halogen]), named)
+        self.assertEqual(grade([halogen], elements="C H O Cl"), ("notice", "halogen"))
+        self.assertEqual(grade([halogen], elements="C H Si"), named)                   # Si is not I
+        self.assertEqual(grade([halogen], "library", "C H O Cl"), named)               # another formula source
+        self.assertEqual(grade([halogen], elements="C H O Cl", ce=None), ("notice", "no_ce"))   # only names are taken
+        self.assertEqual(grade([halogen, motif]), ("notice", "chance"))
+        self.assertEqual(grade([motif], "library"), ("notice", "chance"))
+        self.assertEqual(grade([{**motif, "modes": ["neg"]}]), named)
+        self.assertEqual(grade([{**motif, "motifs": ["phosphate"]}]), named)
+        self.assertEqual(grade([{**motif, "elements": ["P"]}]), named)                 # all conditions must hold
+        self.assertEqual(grade([]), named)
+
+    def test_a_group_without_a_reason_or_a_condition_is_refused(self):
+        good = {"reason": "chance", "note": "n", "motifs": ["hexose"]}
+        raw = json.loads((self.root / "rules.json").read_text(encoding="utf-8"))
+        path = self.root / "withheld.json"
+
+        def load(entries):
+            raw["grade"] = {**GRADE, "withheld": entries}
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            return load_rules(path)
+
+        self.assertEqual(load([good]).grade["withheld"], [good])
+        for bad in ({**good, "reason": ""}, {**good, "note": ""}, {"reason": "chance", "note": "n"},
+                    {**good, "motifs": ["hexos"]}, {**good, "elements": ["X"]}, {**good, "modes": "pos"},
+                    {**good, "formula_sources": ["msfinder"]}, {**good, "element": ["F"]},
+                    {**good, "reason": "above_line"}):
+            with self.assertRaises(RuleFileError, msg=str(bad)):
+                load([bad])
+        with self.assertRaises(RuleFileError):
+            load([good, good])
+
+    def test_the_elements_are_those_of_the_first_formula_and_of_the_one_used(self):
+        first, second = parse_formula("C6H12O6"), parse_formula("C5H9ClO2S")
+        self.assertEqual(formula_elements([first, second], 1), "C H O")
+        self.assertEqual(formula_elements([first, second], 2), "C H O S Cl")
+        self.assertEqual(formula_elements([second, first], 2), "C H O S Cl")
+        self.assertEqual(formula_elements([None, first], None), "")
+        self.assertEqual(formula_elements(None, None), "")
+
     def test_a_grade_needs_its_settings(self):
         raw = json.loads((self.root / "rules.json").read_text(encoding="utf-8"))
         raw["grade"] = {"min_right": 0.9, "min_known": 20}
@@ -262,6 +314,48 @@ class AnnotateTest(unittest.TestCase):
         finalize(self.rules_path, self.rates_path, self.out, self.ce_path)
         self.assertEqual(next(row["grade"] for row in self.rows("tags.tsv")
                               if (row["alignment_id"], row["tag_id"]) == ("1", "hexose.pos.t")), "L3-SI")
+
+    def test_a_withheld_name_leaves_the_tag_and_its_numbers(self):
+        def run(out, entries):
+            raw = json.loads(self.rules_path.read_text(encoding="utf-8"))
+            raw["grade"] = {**GRADE, "withheld": entries}
+            self.rules_path.write_text(json.dumps(raw), encoding="utf-8")
+            rate_file(self.rates_path, load_rules(self.rules_path), [
+                rate("hexose.pos.t", "small", source, 0.05, 100) for source in ("library", "predicted")])
+            annotate(self.rules_path, [self.unit], self.runs, [], out)
+            finalize(self.rules_path, self.rates_path, out, self.ce_path)
+            with (out / "units" / "u1" / "tags.tsv").open(encoding="utf-8") as handle:
+                return {(row["alignment_id"], row["tag_id"]): row for row in csv.DictReader(handle, delimiter="\t")}
+
+        before = run(self.out, [])
+        after = run(self.out.parent / "second", [{"reason": "oxygen", "note": "a test", "elements": ["O"],
+                                                  "formula_sources": ["predicted"]}])
+        self.assertEqual(before["1", "hexose.pos.t"]["spectrum_formula_source"], "msemblator")
+        self.assertEqual(before["2", "hexose.pos.t"]["spectrum_formula_source"], "library")
+        self.assertEqual(before["1", "hexose.pos.t"]["formula_elements"], "C H O")
+        self.assertEqual({key for key in before if before[key]["grade"] == "L3-SI"},
+                         {("1", "hexose.pos.t"), ("2", "hexose.pos.t")})
+        changed = after["1", "hexose.pos.t"]
+        self.assertEqual((changed["grade"], changed["grade_reason"]), ("notice", "oxygen"))
+        self.assertTrue(changed["text"].endswith("; name withheld: a test)"))
+        for key in before:
+            kept = {name: value for name, value in after[key].items()
+                    if key != ("1", "hexose.pos.t") or name not in ("grade", "grade_reason", "text")}
+            self.assertEqual(kept, {name: before[key][name] for name in kept})
+
+    def test_a_restart_repeats_only_units_whose_formulas_changed(self):
+        annotate(self.rules_path, [self.unit], self.runs, [], self.out)
+        formulas = gather_formulas([self.unit], self.runs, [], self.out)
+
+        def todo(found):
+            return len(split_done(self.rules_path, [self.unit], self.out, ANNOTATOR_VERSION, found)[0])
+
+        self.assertTrue(formulas)
+        self.assertEqual(todo(formulas), 0)
+        self.assertEqual(todo({}), 1)
+        self.assertEqual(todo({**formulas, ("another", 1): next(iter(formulas.values()))}), 0)
+        key = next(iter(formulas))
+        self.assertEqual(todo({**formulas, key: ("msfinder", formulas[key][1])}), 1)
 
     def test_without_a_table_of_energies_no_tag_gets_the_name(self):
         annotate(self.rules_path, [self.unit], self.runs, [], self.out)
@@ -463,7 +557,10 @@ class RateTest(unittest.TestCase):
         self.assertEqual(condition(right, ce, code, names, GRADE, self.tool.share, each)["ce_result"], "no")
 
     def test_energies_that_are_not_the_one_of_the_spectrum_stay_empty(self):
-        from spectrum_ce import used_energy
+        from spectrum_ce import readable, used_energy
+        deep = "F:\\" + "a" * 238
+        self.assertEqual([readable(text) for text in (deep, deep[:240], "/" + "a" * 300)],
+                         ["\\\\?\\" + deep, deep[:240], "/" + "a" * 300])
         orbitrap, tof = ("Orbitrap/FT", "Q Exactive"), ("QTOF-type", "TripleTOF 6600")
         self.assertEqual(used_energy("30", "30", "DDA", *orbitrap), (30.0, "NCE", ""))
         self.assertEqual(used_energy("27.5", "27.5", "DDA", *orbitrap)[1], "NCE mean of steps")

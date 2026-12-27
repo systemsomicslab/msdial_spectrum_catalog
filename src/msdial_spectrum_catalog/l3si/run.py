@@ -20,6 +20,7 @@ the reason.
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import platform
 import statistics
@@ -58,9 +59,21 @@ def _write_unit_json(destination: Path, summary: dict) -> None:
     partial.replace(destination / "unit.json")
 
 
-def split_done(rules_path: Path, units: list, out: Path, version: int = TAGGER_VERSION) -> tuple[list, list]:
+def formulas_sha256(formulas: dict, unit_key: str) -> str:
+    """Checksum of the formulas one unit is tagged with: source and ranked formulas per spectrum."""
+    mine = sorted((key[1], source, [None if v is None else list(v) for v in values])
+                  for key, (source, values) in formulas.items() if key[0] == unit_key)
+    return hashlib.sha256(json.dumps(mine).encode("utf-8")).hexdigest()
+
+
+def split_done(rules_path: Path, units: list, out: Path, version: int = TAGGER_VERSION,
+               formulas: dict | None = None) -> tuple[list, list]:
     """(units to tag, units already tagged into this run directory). A unit is done when it was tagged without an
-    error, with the same rule file, from the same alignment files (names, sizes and modification times)."""
+    error, with the same rule file, from the same alignment files (names, sizes and modification times) and, where
+    `formulas` is given, with the same formulas."""
+    by_unit: dict = {}
+    for key, value in (formulas or {}).items():
+        by_unit.setdefault(key[0], {})[key] = value
     rules = load_rules(rules_path)
     todo, done = [], []
     for unit in units:
@@ -69,7 +82,9 @@ def split_done(rules_path: Path, units: list, out: Path, version: int = TAGGER_V
         if record.exists():
             summary = json.loads(record.read_text(encoding="utf-8"))
             if summary.get("status") == "ok" and summary.get("rules_sha256") == rules.sha256 \
-                    and summary.get("tagger_version") == version:
+                    and summary.get("tagger_version") == version and (
+                        formulas is None or summary.get("formulas_sha256")
+                        == formulas_sha256(by_unit.get(unit["unit_key"], {}), unit["unit_key"])):
                 try:
                     finished = summary.get("input_stat") == input_stat(Path(unit["output_dir"]))
                 except OSError:

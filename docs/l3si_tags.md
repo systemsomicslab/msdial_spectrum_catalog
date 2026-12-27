@@ -167,17 +167,33 @@ tag is a `notice`, or `not_measured` with too few known cases, and `grade_reason
 | `below_line_on_this_instrument` | it fails on this instrument class |
 | `below_line_for_lipids` | unidentified spectrum: the tag passes for small molecules but fails for lipids |
 | `ion_demanded_by_lipid_rule` | circular, and it does not pass for small molecules |
+| a reason of `grade.withheld` | the tag passes, but its error rate was measured on spectra unlike this one (see below) |
 
 A condition "any" was tested on spectra whose CE is known, so a spectrum without a CE gets no name from it either. This
 is a cautious choice: none of the tags of such a spectrum is an `L3-SI`.
 
 The settings are part of the rule file.
 
+**Names withheld from a group.** An error rate holds for spectra like those it was measured on. `grade.withheld` in the
+rule file lists the groups where that is in doubt. Their tags stay, with all numbers, and only the name is taken.
+`tools/ws8_l3si/withheld-names.json` holds the two groups in use, both for predicted formulas only:
+
+| Reason | Group | Why |
+|---|---|---|
+| `halogen_in_formula` | the first formula, or the one the tag used, holds F, Cl, Br or I | such formulas are rare among the known spectra behind the rates |
+| `chance_matches_too_common` | adenine and purine in negative mode | the same rule moved to wrong masses fires too often on unidentified spectra |
+
+An entry has a `reason`, a `note` (it ends the text of the tag) and `elements`, `motifs` or both; `modes` and
+`formula_sources` (`library`, `predicted`, `none`; that of the spectrum) limit it. All conditions of an entry must hold.
+To give the names back after a new measurement, take the entry out. That makes another rule file, so `measure_rates.py`
+has to write the table for it, and the units are tagged into a new run directory.
+
 ### Running
 
 ```
 python tools/ws8_l3si/build_rules_v2.py --v1 <V1 rules> --mined <TSV> --lipid <folder> \
-    --lipid-names <JSON> --class-rules <TSV> [--new-lists <JSON of select_lists.py>] --out <rules>
+    --lipid-names <JSON> --class-rules <TSV> [--new-lists <JSON of select_lists.py>] \
+    [--withheld tools/ws8_l3si/withheld-names.json] --out <rules>
 python tools/ws8_l3si/spectrum_ce.py --units <units.json> --reader <spotce.exe> --work <folder> --out <ce.tsv>
 python tools/ws8_l3si/known_states.py --rules <rules> --units <units.json> --out <states.parquet>
 python tools/ws8_l3si/measure_rates.py --rules <rules> --states <states.parquet> --ce <ce.tsv> ... --out <rates.tsv> \
@@ -186,6 +202,10 @@ python -m msdial_spectrum_catalog.cli l3si-annotate --rules <rules> --rates <rat
     --devset <units.json> [--msfinder-run <run dir> ...] [--msemblator-run <run dir> ...] [--workers N] [--skip-done]
 ```
 
+With `--skip-done`, units already tagged with the same rules, input files and formulas are left out, so an interrupted
+run goes on with the same command, and a run with more formulas repeats only the units that got some. The second pass
+always covers the whole run directory.
+
 Without `--devset` and `--units`, `l3si-annotate` only applies a new table of rates or CE to a finished run. Without
 `--ce` no tag gets the name. A table that was
 measured with another rule file is refused.
@@ -193,7 +213,7 @@ measured with another rule file is refused.
 | File | Holds |
 |---|---|
 | `units/<unit>/states.tsv.gz` | one row per spectrum, one column per tag, with the codes above |
-| `units/<unit>/tags.tsv` | one row per present tag: item, expected and observed m/z, error in mDa and ppm, relative intensity, formula source and rank, decoy numbers, CE, rates of that CE range (`rate_ce`; `all` where it has too few cases), CE condition and its test, grade, reason and text |
+| `units/<unit>/tags.tsv` | one row per present tag: item, expected and observed m/z, error in mDa and ppm, relative intensity, formula source and rank, formula source of the spectrum and elements of its formula, decoy numbers, CE, rates of that CE range (`rate_ce`; `all` where it has too few cases), CE condition and its test, grade, reason and text |
 | `units/<unit>/present.tsv`, `unit.json` | what the second pass reads |
 | `tag_dictionary.tsv` | one row per tag and ion mode: name, motifs, ions and losses, rule, tolerance, source, SMARTS, rates, counts of the run |
 | `tag_rates.tsv` | the full table of rates that was used |

@@ -1,0 +1,15 @@
+[
+ {
+  "reason": "halogen_in_formula",
+  "note": "error rate not measured for formulas with F, Cl, Br or I",
+  "elements": ["F", "Cl", "Br", "I"],
+  "formula_sources": ["predicted"]
+ },
+ {
+  "reason": "chance_matches_too_common",
+  "note": "chance matches are common for this tag",
+  "motifs": ["adenine", "purine"],
+  "modes": ["neg"],
+  "formula_sources": ["predicted"]
+ }
+]

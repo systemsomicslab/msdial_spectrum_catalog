@@ -243,7 +243,8 @@ def main(argv=None) -> int:
     l3si_annotate.add_argument("--msemblator-run", nargs="*", default=[])
     l3si_annotate.add_argument("--msfinder-run", nargs="*", default=[])
     l3si_annotate.add_argument("--workers", type=int, default=1, help="1..8")
-    l3si_annotate.add_argument("--skip-done", action="store_true", help="As for l3si-tag")
+    l3si_annotate.add_argument("--skip-done", action="store_true",
+                               help="Leave out units already tagged with the same rules, input files and formulas")
     l3si_select = subparsers.add_parser(
         "l3si-select", help="List the unidentified spectra that could carry a formula-gated tag, for msfinder_batch")
     l3si_select.add_argument("--rules", required=True)
@@ -314,7 +315,7 @@ def main(argv=None) -> int:
         from .devset import refuse_analysis_output
         from .l3si.annotate import ANNOTATOR_VERSION, Rates, annotate, finalize, require_v2
         from .l3si.rules import load_rules
-        from .l3si.run import split_done, write_run_record
+        from .l3si.run import gather_formulas, split_done, write_run_record
         from .msemblator_batch import load_units
 
         out, rules_path, rates_path = Path(args.out), Path(args.rules), Path(args.rates)
@@ -327,8 +328,6 @@ def main(argv=None) -> int:
                 raise ValueError(f"not a run directory with formulas: {', '.join(missing)}")
             if not 1 <= args.workers <= 8:
                 raise ValueError("--workers is 1..8")
-            if args.skip_done and (runs or alone):
-                raise ValueError("--skip-done does not see new formulas; tag without it when formula runs are given")
             rules = load_rules(rules_path)
             require_v2(rules)
             if args.ce and not Path(args.ce).is_file():
@@ -340,14 +339,14 @@ def main(argv=None) -> int:
                 if unknown:
                     raise ValueError(f"--only names units that are not listed: {', '.join(sorted(unknown))}")
                 units = [unit for unit in units if not args.only or unit["unit_key"] in args.only]
-                out.mkdir(parents=True, exist_ok=True)
+                formulas = gather_formulas(units, runs, alone, out)
                 if args.skip_done:
-                    units, done = split_done(rules_path, units, out, ANNOTATOR_VERSION)
+                    units, done = split_done(rules_path, units, out, ANNOTATOR_VERSION, formulas)
                     print(f"{len(done)} units already tagged, {len(units)} to tag", file=sys.stderr)
                 write_run_record(out, rules_path, units, runs, list(sys.argv[1:] if argv is None else argv),
                                  devset=Path(args.devset) if args.devset else None, msfinder_runs=alone,
                                  tool="l3si-v2")
-                for result in annotate(rules_path, units, runs, alone, out, args.workers):
+                for result in annotate(rules_path, units, runs, alone, out, args.workers, formulas):
                     if result["status"] != "ok":
                         print(f"skipped {result['unit_key']}: {result['reason']}", file=sys.stderr)
             summary = finalize(rules_path, rates_path, out, Path(args.ce) if args.ce else None)
