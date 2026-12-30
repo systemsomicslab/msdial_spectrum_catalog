@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -19,18 +20,28 @@ except ImportError:
 
 TOOL = Path(__file__).resolve().parents[1] / "tools" / "lipid_series"
 sys.path.insert(0, str(TOOL))
-import analysis  # noqa: E402
-import edges  # noqa: E402
-import evaluate  # noqa: E402
-import extract  # noqa: E402
-import find  # noqa: E402
-import masses as m  # noqa: E402
-import neighbour  # noqa: E402
-import nodes  # noqa: E402
-import series as S  # noqa: E402
-import spotgates  # noqa: E402
-
-sys.path.remove(str(TOOL))
+# Plain Python here. Compiled code would start the numba threads of this process, and numba then refuses every later change of NUMBA_NUM_THREADS,
+# which other tools and their tests make. LIPID_SERIES_TEST_NUMBA=1 tests the compiled code (this file alone).
+_numba = sys.modules.get("numba")
+if os.environ.get("LIPID_SERIES_TEST_NUMBA") != "1":
+    sys.modules["numba"] = None
+try:
+    import analysis
+    import edges
+    import evaluate
+    import extract
+    import find
+    import masses as m
+    import neighbour
+    import nodes
+    import series as S
+    import spotgates
+finally:
+    if _numba is not None:
+        sys.modules["numba"] = _numba
+    elif sys.modules.get("numba", 0) is None:
+        del sys.modules["numba"]
+    sys.path.remove(str(TOOL))
 
 
 class Masses(unittest.TestCase):
