@@ -1,0 +1,43 @@
+# Classes of contaminants that form homologous series, for the gate `contaminant`. Masses are computed from the formulas; nothing is copied from a library.
+# formula of a member: rest + C(n)H(2n + h - 2u) + k x unit;  n = all carbon atoms outside rest and unit, u = double bonds
+# forms: ions as in masses.FORMS, "e" = the formula is a permanent cation. evidence (one is enough): i:formula = fragment ion, l:formula = neutral loss,
+#   l:alkene = loss of CnH2n (n 8-22), l:amide = loss of a fatty amide, i:acyloxyethyl = RCO-O-C2H4+ of a fatty acid, u = pairs of nodes that differ by the repeat unit
+# source: PubMed ID; abstract: yes = the class is named in the abstract, no = the source is a list or review of contaminants whose entries were not checked one by one
+class	rest	h	nmin	nmax	umax	unit	kmin	kmax	pos	neg	evidence_pos	evidence_neg	source	abstract	note
+primary fatty amide	NO	1	12	24	2		0	0	H,NH4,Na,K	CHO2,-H	l:NH3,l:NH5O	l:C2HNO	32034225;18988846	yes	slip agent, oleamide, erucamide
+ethylene bis-amide	N2O2	0	22	44	3		0	0	H,Na,K,NH4	-H,CHO2,C2H3O2,Cl	l:amide	l:amide	29272815	yes	release agent, ethylene bis(stearamide)
+alkyl trimethyl or dialkyl dimethyl ammonium	N	4	11	44	2		0	0	e	C2H2O4,C4H6O4,C3H4O4	i:C3H10N,i:C2H8N,l:alkene		37157132;18988846	yes	quaternary ammonium biocide or softener
+benzalkonium	N	-4	15	29	1		0	0	e	C2H2O4,C4H6O4,C3H4O4	i:C7H7,l:C7H8		37157132;38823427	yes	biocide
+esterquat triethanolamine monoester	NO4	2	17	29	2		0	0	e	C2H2O4,C4H6O4	i:acyloxyethyl,i:C7H18NO3		38823427	yes	fabric softener; seen in procedural blanks
+esterquat triethanolamine diester	NO5	0	31	45	4		0	0	e	C2H2O4,C4H6O4	i:acyloxyethyl		38823427	yes	fabric softener; seen in procedural blanks
+esterquat triethanolamine triester	NO6	-2	45	63	6		0	0	e		i:acyloxyethyl		38823427	no	fabric softener
+esterquat dimethyl monoester	NO3	2	16	28	2		0	0	e	C2H2O4,C4H6O4	i:acyloxyethyl		37157132	no	fabric softener
+esterquat dimethyl diester	NO4	0	30	44	4		0	0	e	C2H2O4,C4H6O4	i:acyloxyethyl		37157132	no	fabric softener
+dialkyl phthalate	O4	-10	10	36	0		0	0	H,Na,NH4,K		i:C8H5O3		16998786;18790129	yes	plasticiser
+dialkyl adipate or sebacate	O4	-2	12	34	0		0	0	H,Na,NH4		i:C6H9O3,i:C10H17O3		16998786	yes	plasticiser
+trialkyl trimellitate	O6	-12	21	42	0		0	0	H,Na,NH4		i:C9H5O5,i:C9H3O4		18790129	no	plasticiser
+trialkyl phosphate	PO4	3	6	30	0		0	0	H,Na		i:H4PO4		18790129	no	plasticiser
+acetyl trialkyl citrate	O8	-6	14	32	0		0	0	H,Na,NH4		i:C6H5O5,i:C6H9O7		18790129	no	plasticiser
+alkyl sulfate	SO4	2	8	20	1		0	0		-H		i:HSO4	18790129	no	detergent
+alkane sulfonate	SO3	2	8	22	0		0	0		-H		i:HSO3,i:SO3	24417318	yes	surfactant that contains sulfur
+linear alkylbenzene sulfonate	SO3	-6	15	22	0		0	0		-H		i:C8H7SO3,i:C6H4SO3	24417318	yes	surfactant that contains sulfur
+alkyl ether sulfate	SO4	2	8	20	0	C2H4O	1	12		-H		i:HSO4,u	24417318	yes	surfactant that contains sulfur
+alcohol ethoxylate	O	2	8	22	1	C2H4O	1	24	H,NH4,Na,K	CHO2,C2H3O2	i:C4H9O2,i:C6H13O3,i:C2H5O,u	u	18790129	no	detergent
+polyethylene glycol	O	2	0	0	0	C2H4O	3	60	H,NH4,Na,K	CHO2,C2H3O2,-H	i:C4H9O2,i:C6H13O3,u	u	18790129	no	polymer
+polypropylene glycol	O	2	0	4	0	C3H6O	3	40	H,NH4,Na,K	CHO2,C2H3O2	i:C3H7O,i:C6H13O2,u	u	18790129	no	polymer
+polytetrahydrofuran	O	2	0	0	0	C4H8O	2	30	H,NH4,Na	CHO2	i:C4H9O,i:C8H17O2,u	u	18790129	no	polymer
+alkylphenol ethoxylate	O	-6	14	15	0	C2H4O	1	40	H,NH4,Na,K	CHO2	i:C4H9O2,i:C6H13O3,u	u	18790129	no	detergent
+fatty acid ethoxylate	O2	0	10	22	3	C2H4O	1	40	H,NH4,Na	CHO2	i:acyloxyethyl,u	u	18790129	no	detergent
+polysorbate or sorbitan ester	C6H10O5	0	10	22	3	C2H4O	0	40	H,NH4,Na	CHO2	i:acyloxyethyl,i:C6H9O3,u	u	18790129	no	detergent, additive
+siloxane		0	0	0	0	C2H6OSi	3	20	H,NH4,-CH3		i:C5H15OSi2,i:C5H15O3Si3,i:C3H9Si,u		12794873;16998786	yes	air, tubing
+nylon 6		0	0	0	0	C6H11NO	2	12	H,Na	-H,CHO2	i:C6H12NO,u	u	18790129	no	filters
+nylon 66		0	0	0	0	C12H22N2O2	1	8	H,Na	-H,CHO2	u	u	18790129	no	filters
+polyethylene terephthalate		0	0	0	0	C10H8O4	2	8	H,NH4,Na		i:C8H5O3,i:C10H9O4,u		18790129	no	plastic
+polybutylene terephthalate		0	0	0	0	C12H12O4	2	8	H,NH4,Na		i:C8H5O3,u		18790129	no	plastic
+fatty acid diethanolamide	NO3	1	12	24	2		0	0	H,Na	CHO2,-H	i:C4H12NO2,i:C4H10NO		22954629	no	cosmetics
+amidopropyl betaine	N2O3	0	15	27	2		0	0	H,Na	CHO2	l:C4H9NO2,i:C4H10NO2		22954629	no	cosmetics
+alkyl dimethyl amine oxide	NO	3	10	24	1		0	0	H	CHO2	i:C2H8NO,i:C2H8N		22954629	no	detergent
+alkyl dimethyl amine	N	3	10	40	1		0	0	H		i:C2H8N,i:C3H10N		37157132	no	precursor of quaternary ammonium compounds
+sodium formate cluster		0	0	0	0	CHO2Na	2	40	Na	CHO2	l:CHO2Na,l:C2H2O4Na2	l:CHO2Na,l:C2H2O4Na2	18790129	no	mobile phase
+sodium acetate cluster		0	0	0	0	C2H3O2Na	2	30	Na	C2H3O2	l:C2H3O2Na	l:C2H3O2Na	18790129	no	mobile phase
+sodium trifluoroacetate cluster		0	0	0	0	C2F3O2Na	2	20	Na	C2F3O2	l:C2F3O2Na	l:C2F3O2Na	18790129	no	calibrant

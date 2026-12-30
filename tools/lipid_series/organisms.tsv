@@ -1,0 +1,12 @@
+# genus (or first words of a species field) -> group. Mixed communities have their own group.
+group	names
+human	Homo sapiens
+mouse and rat	Mus musculus;Rattus
+other animals	Bos;Drosophila;Canis;Oreochromis;Danio;Caenorhabditis;Apis;Marmoset;Mesocricetus;Lethenteron;Gallus;Equus;Sus;Sorex;Arma;Halyomorpha;Protaetia;Hermetia;Spheciospongia;Ircinia;Ovis;Macaca;Xenopus;Oncorhynchus;Salmo;Mytilus;Daphnia;Bombyx;Aedes;Anopheles;Callithrix;Oryctolagus;Capra;Camelus;Felis
+plants	Arabidopsis;Solanum;Brassica;Spinacia;Lotus;Physcomitrium;Capsicum;Glycine max;Oryza;Jatropha;Psychotria;Allium;Petroselinum;Daucus;Malus;Cucurbita;Sesamum;Helianthus;Marchantia;Eucalyptus;Eucommia;Glycyrrhiza;Hevea;Medicago;Avena;Acer;Pinus;Zea;Cucumis;Manihot;Persea;Ribes;Vitis;Citrus;Nicotiana;Triticum;Hordeum;Sorghum;Populus;Camellia;Panax;Coffea;Theobroma;Fragaria;Prunus;Selaginella;Azolla
+algae and other phototrophic protists	Phaeodactylum;Chlamydomonas;Desmodesmus;Chlorella;Nannochloropsis;Emiliania;Thalassiosira;Ostreococcus;Euglena;Dunaliella;Skeletonema;Karenia;Prymnesium
+other protists	Toxoplasma;Plasmodium;Trypanosoma;Leishmania;Tetrahymena;Dictyostelium;Giardia
+fungi	Saccharomyces;Schizosaccharomyces;Komagataella;Alternaria;Botrytis;Anthostomella;Aspergillus;Diaporthe;Coniochaeta;Cladosporium;Colletotrichum;Creosphaeria;Cytospora;Candida;Cryptococcus;Fusarium;Penicillium;Neurospora;Yarrowia;Ilyonectria
+bacteria	Escherichia;Eggerthella;Bacteroides;intestinal bacteria;Synechocystis;Synechococcus;Bacteria;Bacterial;Bifidobacterium;Streptococcus;Enterobacter;Lacticaseibacillus;Lactiplantibacillus;Lactobacillus;Staphylococcus;Bacillus;Pseudomonas;Mycobacterium;Mycolicibacterium;Streptomyces;Vibrio;Clostridium;Akkermansia;Prevotella;Helicobacter;Klebsiella;Listeria;Prochlorococcus;Zymomonas;Corynebacterium
+archaea	Sulfolobus;Saccharolobus;Haloferax;Halobacterium;Methanosarcina;Methanococcus;Thermococcus;Nitrosopumilus;Archaeoglobus;Pyrococcus;Thermoplasma
+microbial communities	sea water;Coral reef sea water;Marine Plankton;Natural mixed marine microbial community;Biofilm microbial community;food metagenome;metagenome
