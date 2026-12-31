@@ -192,6 +192,7 @@ The table for point 4 is made by `background.py` from spectra of known classes. 
 - Isomers: another arrangement of the same atoms that gives the same pieces can pass as well. Examples are a chain moved to another oxygen, and a methyl group moved from the head group to a chain.
 - The class in the strict sense. That needs a standard, or a second method. Another class whose head group has the same formula passes as a rule, for example another sugar, or methyl groups at another place of the head.
 - That the class is new. The table holds common classes only. Nothing that the program says means "new".
+- That the series is one class. No test asks whether two classes lie on one lattice; when both show the same head group ions, one of them can pass.
 - That a formula is the only one for an ion. The verifier says how many others fit.
 
 All limits stand at the head of `verify.py`. They come from theory where theory gives one, and otherwise from known lipids. No unknown family was looked at.
