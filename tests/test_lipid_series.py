@@ -31,6 +31,7 @@ try:
     import evaluate
     import extract
     import find
+    import heights
     import masses as m
     import neighbour
     import nodes
@@ -221,6 +222,76 @@ class Series(unittest.TestCase):
 S_order = analysis.order
 
 
+class OtherIonsOfOneCompound(unittest.TestCase):
+    """The parts of the tests that ask for one mass difference and one height profile, and for random partners."""
+
+    def test_height_profiles(self):
+        rng = np.random.default_rng(3)
+        x = rng.normal(10, 1, 12)
+        rows = [x, x + 2 + rng.normal(0, 0.05, 12), rng.normal(10, 1, 12), np.where(np.arange(12) < 7, x, np.nan), np.full(12, 9.0)]
+        ptr, h = np.arange(6) * 12, np.concatenate(rows).astype(np.float32)
+        r = S.profile_r(np.zeros(5, int), np.arange(5), ptr, h)
+        self.assertAlmostEqual(r[0], 1.0, places=5)
+        self.assertGreater(r[1], 0.99)
+        self.assertAlmostEqual(r[2], np.corrcoef(rows[0], rows[2])[0, 1], places=4)
+        self.assertTrue(np.isnan(r[3]) and np.isnan(r[4]))          # present together in 7 files only; no variation
+
+    def test_one_constant_difference(self):
+        """Group 7: four compositions within 4 mDa and stray ones. Group 9: many rows, all of one composition."""
+        d = np.array([57.9580, 57.9600, 12.0, 57.9571, 57.9590, 57.9700, 30.0, 20.0, 20.0001, 20.0002])
+        g = np.array([7, 7, 7, 7, 7, 7, 7, 9, 9, 9])
+        c = np.array([0, 1, 2, 3, 4, 5, 1, 0, 0, 0])
+        t, rows = S.one_difference(g, d, c)
+        self.assertEqual(t.n.to_dict(), {7: 4, 9: 1})
+        self.assertAlmostEqual(t.d[7], 57.9585, places=6)
+        self.assertEqual(sorted(rows[0]), [0, 1, 3, 4])
+        self.assertEqual(len(S.one_difference(g[:0], d[:0], c[:0])[0]), 0)
+
+    def test_random_partners_lie_off_the_lattice(self):
+        ok = analysis.off_lattice()
+        for d in (m.CH2, 2 * m.CH2, m.CH2 + m.H2, 3 * m.CH2 - m.H2, 5.0, 60.5):
+            self.assertFalse(int(d * 1000) < len(ok) and ok[int(d * 1000)], d)
+        for d in (15.9949, 21.5, 43.99):
+            self.assertTrue(ok[int(d * 1000)], d)
+
+    def test_share_of_random_partners(self):
+        """Node 0 has the common fragments that 5 of 20 other nodes have too; node 1 has its own."""
+        common, own = [81.07, 95.09, 109.10, 123.12], [401.11, 402.33, 405.77, 409.21]
+        P = np.r_[600.0, 600.0, 600.0 + np.arange(20) * 1.7 + 20.3]
+        allow = np.ones(60001, bool)
+        peaks = [common, own] + [common if i < 5 else [150.0 + 7.3 * i + 3.1 * k for k in range(4)] for i in range(20)]
+        off = np.arange(23) * 4
+        M, W, N = analysis.K.top_peaks(off, np.array(peaks, np.float32).ravel(), np.ones(88))
+        hit, seen = analysis.random_partners(np.array([0, 1]), np.arange(2, 22), P, M, W, N, allow, 4000, 0.015, 0.7, 4)
+        self.assertEqual((list(hit), list(seen)), ([5, 0], [20, 20]))
+        self.assertEqual(list(analysis.random_partners(np.array([0]), np.arange(2, 22), P, M, W, N, allow, 10, 0.015, 0.7, 4)[1]), [10])
+
+
+def family_table(rows):
+    f = dict(points=6, dia_negative=False, band="B", band_without_blank="C", blank_status="passed", sound_chains=True, sound_blank=True, nearest_share=0.2, nearest_score=0.8, wide=True)
+    return pd.DataFrame([{**f, **x} for x in rows])
+
+
+class CandidatesAndFalseShare(unittest.TestCase):
+    def test_strict_set(self):
+        rows = [{}, dict(band="D"), dict(band="C"), dict(dia_negative=True), dict(sound_chains=False), dict(sound_blank=False, blank_status="not tested"), dict(nearest_share=0.6), dict(nearest_share=0.6, nearest_score=0.65), dict(nearest_share=np.nan, nearest_score=np.nan)]
+        self.assertEqual(list(find.candidates(family_table(rows)).strict), [True, False, True, False, False, False, False, True, True])
+
+    def test_false_share_counts_the_families_without_a_blank(self):
+        wrong = {g: dict(wrong=[1, 0, 1, 0]) for g in evaluate.BY}
+        other = {k: dict(named=40, certain=4, doubtful=8) for k in ("all", "with chain ions")}
+        blank = {b: dict(tested=20, at_blank_level=10 if b == "C" else 0) for b in "ABCD"}
+        F = find.candidates(family_table([{}] * 10))
+        r = find.false_share(F, [wrong], other, blank)["B"]
+        self.assertAlmostEqual(r["false_share"], 1 - (1 - 0.05) * (1 - 0.2), places=3)          # 0.5 of 10 by chance; (4 + 8 / 2) / 40 other compounds
+        F["blank_status"] = ["not tested"] * 5 + ["partly"] * 1 + ["passed"] * 4
+        s = find.false_share(F, [wrong, wrong], other, blank)["B"]
+        self.assertAlmostEqual(s["background"], 0.3, places=6)
+        self.assertAlmostEqual(s["false_share"], 1 - 0.95 * 0.8 * 0.7, places=3)
+        for x in (r, s):
+            self.assertTrue(x["low"] < x["false_share"] < x["high"], x)
+
+
 # ---------------------------------------------------------------- from the alignment tables to the ranked list
 class Pool:
     """The programme's process pools, inside this process."""
@@ -263,11 +334,11 @@ def invented():
     return out
 
 
-def write_table(path, rows, rng):
-    """rows: (class, invented ion, factor of the blanks, of the height, isotope)."""
-    files = [("S1", "Sample"), ("S2", "Sample"), ("S3", "Sample"), ("B1", "Blank"), ("B2", "Blank")]
+def write_table(path, rows, rng, profiles=None):
+    """rows: (class, invented ion, factor of the blanks, of the height, isotope). profiles: heights of the samples per row, instead of three samples of one pattern."""
+    files = [("S%d" % (k + 1), "Sample") for k in range(len(profiles[0]) if profiles else 3)] + [("B1", "Blank"), ("B2", "Blank")]
     cols = [c for c in extract.COLUMNS] + ["Candidates reference matched"]
-    head = ["\t".join([""] * len(cols) + ["x"] * 5), "\t".join([""] * len(cols) + [t for _, t in files]), "", "", "\t".join(cols + [n for n, _ in files])]
+    head = ["\t".join([""] * len(cols) + ["x"] * len(files)), "\t".join([""] * len(cols) + [t for _, t in files]), "", "", "\t".join(cols + [n for n, _ in files])]
     where = {}
     for i, (key, (z, name, f, ad, frag, t), blank, height, k) in enumerate(rows):
         z = z + k * m.C13
@@ -275,7 +346,7 @@ def write_table(path, rows, rng):
         x.update({"Alignment ID": str(i), "Average Rt(min)": "%.3f" % t, "Average Mz": "%.5f" % (z * (1 + rng.normal(0, 3e-7))), "Metabolite name": name or "Unknown", "Adduct type": ad, "Fill %": "1", "S/N average": "50",
                   "MS/MS assigned": "True", "MS/MS matched": "True" if name else "False", "Evidence source": "RuleBased" if name else "null", "Formula": f or "null", "Reference m/z": "%.5f" % z if name else "null",
                   "Isotope tracking weight number": "0", "Comment": "", "MS1 isotopic spectrum": "null", "MS/MS spectrum": " ".join("%.5f:%d" % (a, 1000 * b) for a, b in sorted(frag.items())), "Spectrum reference file name": "S1"})
-        h = [height * v for v in (1.0, 0.8, 0.9)] + [height * blank] * 2
+        h = [height * v for v in (profiles[i] if profiles else (1.0, 0.8, 0.9))] + [height * blank] * 2
         head.append("\t".join([x[c] for c in cols] + ["%.1f" % v for v in h]))
         where[i] = (key, k)
     path.parent.mkdir(parents=True)
@@ -283,23 +354,20 @@ def write_table(path, rows, rng):
     return where
 
 
-class WholeWay(unittest.TestCase):
+class OnDisk(unittest.TestCase):
+    """Alignment tables in a temporary folder and all steps on them, without pyarrow and without other processes."""
+
     @classmethod
     def setUpClass(cls):
+        if cls is OnDisk:
+            raise unittest.SkipTest("base class")
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = Path(cls.tmp.name)
         cls.data = str(cls.dir / "data")
-        I, rng, runs, ctx, cls.where = invented(), np.random.default_rng(1), [], {}, {}
-        for acc, unit, keys, pol, species in (("DEMO1", "a", ("PC", "X+", "Y+", "amide"), "Positive", "Escherichia coli"), ("DEMO1", "b", ("X-",), "Negative", "Escherichia coli"),
-                                              ("DEMO2", "c", ("PC", "X+", "Y+", "amide"), "Positive", "Homo sapiens")):
-            rows = [(k, x, 1.0 if k[0] == "Y" else 0.01, 1e6, 0) for k in keys for x in I[k]] + [(k, x, 0.01, 1e5, 2) for k in keys if k == "X+" for x, (_, u) in zip(I[k], ACYL) if u == 0]          # M+2 of the saturated members
-            base = cls.dir / acc / unit / "output" / "Align-1"
-            key = acc + "-" + unit
-            cls.where[key] = write_table(base.with_name("Align-1_Height.txt"), rows, rng)
-            runs.append(dict(unit_key=key, accession=acc, repository="demo", catalog_unit_id=key, campaign="demo", ion_mode=pol, instrument="Q Exactive", workspace=str(base.parent.parent), align_msp=[[str(base) + ".mdmsp"]]))
-            ctx[key] = dict(accession=acc, title="", chromatography="Reversed phase", species=[species], mode="DDA", raw=".raw")
-        (cls.dir / "valid.json").write_text(json.dumps(runs), encoding="utf-8")
         Path(cls.data).mkdir()
+        cls.where, runs, ctx = {}, [], {}
+        cls.tables(runs, ctx)
+        (cls.dir / "valid.json").write_text(json.dumps(runs), encoding="utf-8")
         (Path(cls.data) / "context.json").write_text(json.dumps(ctx), encoding="utf-8")
         read = lambda p, columns=None: pd.read_pickle(p)[columns] if columns else pd.read_pickle(p)  # noqa: E731
         cls.patches = [mock.patch.object(pd, "read_parquet", read), mock.patch.object(pd.DataFrame, "to_parquet", lambda self, p: self.to_pickle(p)),
@@ -308,6 +376,7 @@ class WholeWay(unittest.TestCase):
             p.start()
         cls.call(extract, "--runs", str(cls.dir / "valid.json"), "--out", cls.data)
         cls.call(nodes, "--out", cls.data, "--threads", "1")
+        cls.call(heights, "--out", cls.data)
         cls.call(edges, "--out", cls.data, "--threads", "1")
         cls.call(find, "--out", cls.data, "--to", str(cls.dir / "result"))
         cls.D = analysis.Data(cls.data)
@@ -318,10 +387,27 @@ class WholeWay(unittest.TestCase):
             p.stop()
         cls.tmp.cleanup()
 
+    @classmethod
+    def add(cls, runs, ctx, acc, unit, pol, species, rows, rng, profiles=None):
+        base, key = cls.dir / acc / unit / "output" / "Align-1", acc + "-" + unit
+        cls.where[key] = write_table(base.with_name("Align-1_Height.txt"), rows, rng, profiles)
+        runs.append(dict(unit_key=key, accession=acc, repository="demo", catalog_unit_id=key, campaign="demo", ion_mode=pol, instrument="Q Exactive", workspace=str(base.parent.parent), align_msp=[[str(base) + ".mdmsp"]]))
+        ctx[key] = dict(accession=acc, title="", chromatography="Reversed phase", species=[species], mode="DDA", raw=".raw")
+
     @staticmethod
     def call(module, *args):
         with mock.patch.object(sys, "argv", [module.__name__, *args]), contextlib.redirect_stdout(io.StringIO()):
             module.main()
+
+
+class WholeWay(OnDisk):
+    @classmethod
+    def tables(cls, runs, ctx):
+        I, rng = invented(), np.random.default_rng(1)
+        for acc, unit, keys, pol, species in (("DEMO1", "a", ("PC", "X+", "Y+", "amide"), "Positive", "Escherichia coli"), ("DEMO1", "b", ("X-",), "Negative", "Escherichia coli"),
+                                              ("DEMO2", "c", ("PC", "X+", "Y+", "amide"), "Positive", "Homo sapiens")):
+            rows = [(k, x, 1.0 if k[0] == "Y" else 0.01, 1e6, 0) for k in keys for x in I[k]] + [(k, x, 0.01, 1e5, 2) for k in keys if k == "X+" for x, (_, u) in zip(I[k], ACYL) if u == 0]          # M+2 of the saturated members
+            cls.add(runs, ctx, acc, unit, pol, species, rows, rng)
 
     def test_counts(self):
         j = json.loads((Path(self.data) / "nodes.json").read_text())
@@ -338,6 +424,7 @@ class WholeWay(unittest.TestCase):
         self.assertTrue(r.both_polarities and r.chain_evidence)
         self.assertEqual((r.studies, r.compositions), (2, len(ACYL) - 1))          # 18:2 has no neighbour whose order of retention can be predicted
         self.assertEqual(r.organisms, "bacteria 1, human 1")
+        self.assertEqual((r.blank_status, bool(r.dia_negative), bool(r.close_class), bool(r.strict)), ("passed", False, False, True))
         M = pd.read_csv(self.dir / "result" / "family_members.tsv.gz", sep="\t")
         self.assertEqual({self.where[u][a] for u, a in zip(M.unit_key, M.alignment_id)}, {("X+", 0), ("X-", 0)})          # the way back to run and peak
         self.assertEqual(len(M), 3 * (len(ACYL) - 1))
@@ -371,6 +458,132 @@ class WholeWay(unittest.TestCase):
         self.call(find, "--out", self.data, "--to", str(self.dir / "again"))
         for f in ("families.tsv", "family_members.tsv.gz", "gates.json", "joins.tsv"):
             self.assertEqual((self.dir / "result" / f).read_bytes(), (self.dir / "again" / f).read_bytes(), f)
+
+    def test_background_where_a_blank_exists(self):
+        """X passes the blanks, Y is at their level: one of the two families that can be tested."""
+        r = evaluate.background(self.D, lambda *x: None)
+        self.assertEqual(r["bands"]["all"], dict(tested=2, at_blank_level=1))
+        self.assertEqual(r["series_of_named_lipids"], dict(tested=1, at_blank_level=0))
+
+    def test_false_share_in_the_table(self):
+        for what in ("non-lipid", "background"):
+            self.call(evaluate, "--out", self.data, "--to", str(self.dir / "share"), "--what", what)
+        p = self.dir / "share" / "chance.json"
+        p.write_text(json.dumps(dict(bands={g: dict(wrong=[0, 1, 0, 0]) for g in evaluate.BY})), encoding="utf-8")
+        self.call(find, "--out", self.data, "--to", str(self.dir / "share"), "--chance", str(p), str(p), "--non-lipid", str(p.with_name("non_lipid.json")), "--background", str(p.with_name("background.json")))
+        F = pd.read_csv(p.with_name("families.tsv"), sep="\t")
+        self.assertAlmostEqual(F.false_share[0], 0.25, places=3)          # one family; a quarter of a family by chance; its blank was tested
+        self.assertTrue(F.false_share_low[0] < 0.25 < F.false_share_high[0])
+
+    def test_lipid_neighbours(self):
+        """Pairs of a member of X with PC: counted under rule B, apart in time, above m/z 400, and without two different known adducts."""
+        D = self.D
+        found = {p: analysis.analyse(D, p, D.unknown)[:2] for p in (1, -1)}
+        T = find.summarise(D, found, analysis.families(D, found)[0])[3]
+        n = np.unique(T.node[T.polarity == 1])
+        x, low = [int(v) for v in n if D.lead_mz[v] >= 400][:4], [int(v) for v in n if D.lead_mz[v] < 400][:1]
+        pc = int(np.flatnonzero(D.rule == "PC")[0])
+        rows = [(x[0], pc, True, False), (pc, x[1], True, False), (x[2], pc, False, False), (x[3], pc, True, True)] + [(v, pc, True, False) for v in low]
+        e = pd.DataFrame(rows, columns=["node_a", "node_b", "rule_B", "coeluting"])
+        e.to_parquet(str(self.dir / "n_edges_pos.parquet"))
+        e[:0].to_parquet(str(self.dir / "n_edges_neg.parquet"))
+        r = find.lipid_neighbours(D, T, str(self.dir)).iloc[0]
+        self.assertEqual((r.neighbour_members, r.neighbour_members_same_adduct, r.neighbour_classes), (2, 0, "PC 2"))          # [M+H]+ of an unnamed ion is what MS-DIAL writes when it knows nothing
+        s = pd.read_pickle(Path(self.data) / "spec.parquet")
+        for adducts, expected in ((("[M+Na]+", "[M+H]+"), (1, 0)), (("[M+Na]+", "[M+Na]+"), (2, 1))):
+            t = s.assign(adduct=s.adduct.astype(str))
+            t.loc[t.node == x[0], "adduct"], t.loc[t.node == pc, "adduct"] = adducts
+            with mock.patch.object(pd, "read_parquet", lambda p, columns=None: t[columns] if "spec" in str(p) else pd.read_pickle(p)[columns]):
+                r = find.lipid_neighbours(D, T, str(self.dir)).iloc[0]
+            self.assertEqual((r.neighbour_members, r.neighbour_members_same_adduct), expected, adducts)
+
+
+ODD = 57.9371          # Da, a difference that no entry of masses.FORMS gives
+
+
+class OtherIonsWholeWay(OnDisk):
+    """Ten files with a height profile of their own for every compound. Z: another ion of PC. Q: at the times of PC and with one mass difference to it, but with heights of its own.
+    U and V: two ions of one unknown compound. W: a series of a few common fragments that many other ions have too."""
+
+    @classmethod
+    def tables(cls, runs, ctx):
+        rng, rows, profiles, own = np.random.default_rng(4), [], [], {}
+
+        def add(key, compound, x, name="", formula=""):
+            z, frag, t = x
+            own.setdefault(compound, np.exp(rng.normal(0, 0.8, 10)))
+            rows.append((key, (z, name, formula, "[M+H]+", frag, t), 0.0, 1e6, 0))
+            profiles.append(list(own[compound] * np.exp(rng.normal(0, 0.05, 10)) * (1.0 if key in ("PC", "U") else 0.2)))
+
+        def five(start):
+            return {start + 13.1 * k + 0.0137 * k * k: 100.0 - 15 * k for k in range(5)}
+        for z, name, f, _, frag, t in invented()["PC"]:
+            add("PC", name, (z, frag, t), name, f)
+            if name.endswith(":0"):
+                add("Z", name, (z + ODD, five(201.111), t))
+                add("Q", "Q" + name, (z + ODD + 41.3, five(222.222), t))
+        for n in range(7):
+            z, t = 450.3121 + n * m.CH2, 3.1 + 0.5 * n
+            add("U", "U%d" % n, (z, five(133.313), t))
+            add("V", "U%d" % n, (z + ODD, five(151.515), t))
+            add("W", "W%d" % n, (z + 101.37, five(99.099), t + 0.21))
+        for n in range(25):
+            add("common", "c%d" % n, (520.0 + 5.077 * n + 0.11 * (n % 7), five(99.099), 1.0 + 0.31 * n))
+        cls.add(runs, ctx, "DEMO3", "a", "Positive", "Homo sapiens", rows, rng, profiles)
+        cls.add(runs, ctx, "DEMO3", "b", "Negative", "Homo sapiens", [("X-", x, 0.0, 1e6, 0) for x in invented()["X-"]], rng)
+
+    def kind(self, T):
+        """Series -> class of the invented rows."""
+        w, aid = self.where["DEMO3-a"], self.D.rows.aid.to_numpy()
+        return {s: w[aid[self.D.rptr[g.node.iloc[0]]]][0] for s, g in T.groupby("series")}
+
+    def series(self, **k):
+        R, T, _ = analysis.analyse(self.D, 1, self.D.unknown, **k)
+        return {c: R.loc[s] for s, c in self.kind(T).items()}
+
+    def test_another_ion_of_a_named_class(self):
+        r = self.series()
+        self.assertTrue({"Z", "Q", "U", "V", "W"} <= set(r))
+        self.assertEqual([bool(r[x].ion_of_named_class) for x in "ZQUV"], [True, False, False, False])
+        self.assertFalse(r["Z"].other_ion_form)          # not in the list of ion forms
+        self.assertEqual(r["Z"].named_class, "PC")
+        self.assertAlmostEqual(r["Z"].named_class_difference, ODD, places=3)
+        self.assertGreater(r["Q"].profile_tested, 3)          # Q co-elutes with PC too, but its heights are its own
+        self.assertFalse(self.series(rt_shift=0.17)["Z"].ion_of_named_class)
+        self.assertFalse(self.series(hide=("PC",))["Z"].ion_of_named_class)
+
+    def test_two_ions_of_one_unknown_compound_are_one_family(self):
+        D = self.D
+        R, T, _ = analysis.analyse(D, 1, D.unknown)
+        R["passes"], kind = True, self.kind(T)
+
+        def together(**k):
+            fam, joins = analysis.families(D, {1: (R, T)}, **k)
+            sets = {}
+            for (_, s), f in fam.items():
+                sets.setdefault(f, set()).add(kind[s])
+            return {"".join(sorted(v)) for v in sets.values()}, {x[2] for x in joins}
+        self.assertTrue({"Q", "UV", "W"} <= together()[0], together())
+        self.assertEqual(together()[1], {"companion"})
+        self.assertTrue({"U", "V"} <= together(rt_shift=0.17)[0])
+        with mock.patch.object(S, "PROFILE_R", 1.1):
+            self.assertEqual(together()[1], set())
+
+    def test_unspecific_spectra(self):
+        self.D._alike[:] = -1
+        self.assertFalse(self.series()["W"].unspecific)          # fewer than 1,000 random nodes: not tested
+        self.D._alike[:] = -1
+        with mock.patch.object(analysis, "RANDOM_LEAST", 10):
+            r = self.series()
+        self.D._alike[:] = -1
+        self.assertTrue(r["W"].unspecific)
+        self.assertGreater(r["W"].alike_by_accident, analysis.UNSPECIFIC)
+        self.assertEqual([bool(r[x].unspecific) for x in "ZQUV"], [False] * 4)
+
+    def test_measured_basis_of_the_limits(self):
+        r = evaluate.limits(self.D, lambda *x: None)
+        self.assertEqual(r["two ion forms of one lipid"]["pairs"], 0)
+        self.assertGreaterEqual(r["unnamed nodes on the lattice of a node"]["mean"], 1)
 
 
 if __name__ == "__main__":

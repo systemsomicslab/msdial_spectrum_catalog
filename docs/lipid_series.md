@@ -13,9 +13,10 @@ The programmes need numpy, pandas, scipy, pyarrow and numba. They only read the 
 | 1 | `extract.py --runs valid.json --out DATA` | one table per run, from the alignment table; the corrected table where a run has one. A run that did not change is not read again |
 | 1b | `context.py --out DATA --catalog CATALOG.sqlite` | species, chromatography and acquisition mode per run; the catalog is opened read only |
 | 2 | `nodes.py --out DATA [--marks marks.tsv --marked-runs runs.tsv]` | one node per distinct MS/MS, with the tests of single spectra |
+| 2b | `heights.py --out DATA` | the height of every representative MS/MS in every file, blanks left out: needed to tell two ions of one compound |
 | 3 | `edges.py --out DATA` | pairs of nodes with similar MS/MS on the CH2 / H2 lattice, and their order of retention |
-| 4 | `evaluate.py --out DATA --to RESULT --what chance` (then `hidden`, `non-lipid`, `gates`) | the tests that can fail |
-| 5 | `find.py --out DATA --to RESULT --chance RESULT/chance.json --non-lipid RESULT/non_lipid.json` | series, families, ranked table, members with study, run and alignment ID |
+| 4 | `evaluate.py --out DATA --to RESULT --what chance` (also `limits`, `hidden`, `non-lipid`, `background`, `gates`) | the tests that can fail |
+| 5 | `find.py --out DATA --to RESULT --chance RESULT/chance.json --non-lipid RESULT/non_lipid.json --background RESULT/background.json [--neighbours PAIRS]` | series, families, ranked table with false shares, members with study, run and alignment ID |
 
 The same input gives the same files. `find.py --off TEST[,TEST]` switches tests off.
 
@@ -48,11 +49,28 @@ least half of its compositions do.
 | `known_class` | its members are linked to one class that a rule names |
 | `known_non_lipid` | its members are linked to library spectra of other compounds, more than to lipids |
 | `other_ion_form` | its members co-elute with known compounds of which they are another ion form |
+| `ion_of_named_class` | its members co-elute (0.05 min) with members of one named class at one mass difference, whatever it is (window of 4 mDa), and the heights of both agree over the files of the run (log heights, r >= 0.9, at least 8 files); in at least 3 compositions |
 | `in_source` | its members are fragments in the MS/MS of co-eluting known compounds |
+| `unspecific` | its members are as similar (modified cosine 0.7, 4 fragments) to more than 0.3 % of random nodes that lie 10 to 60 Da away and off the lattice |
 | `lipid_evidence` | it has neither ions of fatty chains above their chance level nor the mass defect of lipids that a rule names (5th to 99.5th percentile) |
 
 Series that are the same compounds as another ion form, as a fragment, in the other polarity of the same study, or on the
-same lattice are joined into one family.
+same lattice are joined into one family. So are two series of unknown compounds with one mass difference and the same height
+profile (the rule of `ion_of_named_class`, in at least half of the compositions of the smaller one): two ions of one compound,
+also when the ion form is in no list.
+
+### Basis of the limits
+
+`evaluate.py --what limits` measures it on named compounds and on all nodes, never on the list.
+
+- r >= 0.9: about two of three pairs of two ion forms of one named lipid reach it, and about one of twenty pairs of
+  co-eluting lipids of different classes. So the test misses ions, and it needs the constant mass difference beside it. It
+  finds about half of the series of named lipids in a second ion form. Its chance level is the same test at displaced retention times (`--what chance`).
+  Runs with fewer than 8 files cannot be tested. A difference on the lattice counts too: an amine adduct differs from the ammonium adduct by n x CH2.
+- 0.3 %: a node has a few hundred other unnamed nodes on its lattice. At 0.3 %, about one of them is similar by accident.
+- From masses or natural abundance: isotopes, ion forms, charge, dimers, isotope twins. From lipids that a rule names: 80 % right order, the window of the mass defect.
+- **Without a measured basis**, set by judgement: modified cosine 0.7 with 4 fragments, the blank ratio of 1/3, "at least half of the compositions" in every test, the points and the bands.
+- The limits r >= 0.9 and 0.3 % were proposed by a reviewer who had seen an earlier list. Their basis was measured afterwards and they were not changed.
 
 ## Rank
 
@@ -60,10 +78,33 @@ One point each: 2, 5 and 15 studies; both polarities; 10 or more pairs in the ri
 fatty chain ions; 8 compositions; a shared ion or loss; absent from blanks; two instrument makers. Bands: A 8 or more,
 B 6 to 7, C 4 to 5, D less.
 
+## Marks, candidates and false share
+
+- `blank_status`: `passed` (one series of the family has blanks for at least half of its compositions, and passes), `partly` (fewer), `not tested` (none).
+- `dia_negative`: every series of the family is negative and comes from data independent MS/MS. Such series miss the chance level of
+  10 % and are left out of the headline counts in `gates.json`.
+- `strict`: ions of fatty chains, no close known class, blank `passed`, not DIA negative, band A to C. Series that are DIA negative lend no evidence to it.
+- `wide`: bands A and B, not DIA negative.
+- `false_share` with `false_share_low` and `false_share_high` (5th to 95th percentile): the expected share of families of the same band that are no lipid compounds of
+  their own. It combines, as if they were independent, families at wrong spacings, background among the families without a passed blank test
+  (the share at blank level where a blank exists), and compounds that are not lipids. The last part is one share for all bands: too few families have a name to tell the bands apart.
+  Doubtful names (no formula, or a long-chain formula) count half; in the range their weight runs from 0 to 1.
+- `neighbour_members`, `neighbour_members_same_adduct`, `neighbour_classes` (with `--neighbours`): members with an annotated lipid among their neighbours in the molecular network, not co-eluting and both
+  above m/z 400, and the classes of these lipids. A pair with two different known adducts is left out; [M+H]+ and [M-H]- of an unnamed ion do not count as known. This is evidence for
+  "same class or shared substructure" only. It is no test and gives no point.
+
 ## What the numbers do not say
 
+- A passed `retention` test is no proof for a small series. When the retention times are shuffled inside the runs, about a third of the families still pass: a series is only made
+  of pairs in the right order, and few pairs are left to test it.
+- The search finds large classes. Of the known classes with fewer than 20 species only one in four or five is found again when its names are hidden (`--what hidden`), and only a small part
+  of the members of a class ends up in a passing series. A class that is not in the list can still be in the data.
+- `unspecific` costs classes whose MS/MS are little more than one common head group ion. A new class that shows little more than the phosphocholine ion looks like phosphatidylcholine and is lost.
+- `ion_of_named_class` can remove a real series that varies between samples like a named class at the same retention time.
+- Two amino acids are not tested. A rule from residue masses with immonium and y1 ions had almost no chance hits but found fewer than half of the known dipeptides, the share that was demanded beforehand. Series of dipeptides can therefore still be in the list.
 - The chance level (wrong spacings instead of CH2) counts series that arise by accident of mass. Homologues of other
   compounds have the right spacing, so it says nothing about them. `--what non-lipid` does, from the few families that a library names.
+- The false share leaves out other ions of named lipids that the height test cannot see (few files, weaker correlation).
 - `lipid_evidence` by mass defect alone is weak below about m/z 450.
 - Pairs whose order of retention cannot be predicted (one more double bond for two more carbon atoms) do not link a
   series, so highly unsaturated members can be missing.

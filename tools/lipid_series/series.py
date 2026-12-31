@@ -19,7 +19,9 @@ HALF_SHARE = 0.5                 # a series fails a test when at least half of i
 ORDER_SHARE = 0.8                # runs of known lipid classes order 80-100 % of their homologues
 DRT = 0.05                       # min, co-elution inside one run
 NODE_GATES = ["fragment_fit", "isotope", "isotope_window", "isotope_twins", "charge", "dimer"]
-SERIES_GATES = ["blank", "contaminant", "polymer_unit", "peptide", "retention", "known_class", "known_non_lipid", "other_ion_form", "in_source", "lipid_evidence"]
+SERIES_GATES = ["blank", "contaminant", "polymer_unit", "peptide", "retention", "known_class", "known_non_lipid", "other_ion_form", "ion_of_named_class", "in_source", "unspecific", "lipid_evidence"]
+PROFILE_R, PROFILE_FILES = 0.9, 8          # correlation of the log heights of two ions of one compound; files in which both must be present
+DIFFERENCE_WIDTH = 0.004                   # Da, a constant mass difference: two mass errors of 2 mDa
 
 
 def tolerance(mz, orbitrap):
@@ -245,6 +247,60 @@ def coeluting(run, rt, ptr, art, drt=DRT):
         if k <= cap:
             return a, b
         cap = k
+
+
+@njit(parallel=True, cache=True)
+def profile_r(a, b, ptr, h, least=PROFILE_FILES):
+    """Correlation of the log heights of the spots a and b over the files that hold both; nan with fewer than `least` files or without any variation."""
+    out = np.full(len(a), np.nan)
+    for q in prange(len(a)):
+        x, y = ptr[a[q]], ptr[b[q]]
+        n, su, sv, uu, vv, uv = 0, 0.0, 0.0, 0.0, 0.0, 0.0
+        for k in range(ptr[a[q] + 1] - x):
+            u, v = float(h[x + k]), float(h[y + k])
+            if u == u and v == v:
+                n += 1
+                su += u
+                sv += v
+                uu += u * u
+                vv += v * v
+                uv += u * v
+        if n >= least:
+            uu, vv, uv = uu - su * su / n, vv - sv * sv / n, uv - su * sv / n
+            if uu > 1e-6 and vv > 1e-6:
+                out[q] = uv / np.sqrt(uu * vv)
+    return out
+
+
+@njit(cache=True)
+def constant_difference(group, d, comp, width):
+    """Rows sorted by group and difference. Per group (0, 1, ...): the most different compositions inside a window of `width`, and that window [first, end)."""
+    n = group[-1] + 1 if len(group) else 0
+    best, first, end = np.zeros(n, np.int64), np.zeros(n, np.int64), np.zeros(n, np.int64)
+    count = np.zeros(comp.max() + 1 if len(comp) else 0, np.int64)
+    e = k = 0
+    for i in range(len(d)):
+        g = group[i]          # when a group ends its window is empty: e = i and k = 0
+        while e < len(d) and group[e] == g and d[e] <= d[i] + width:
+            k += count[comp[e]] == 0
+            count[comp[e]] += 1
+            e += 1
+        if k > best[g]:
+            best[g], first[g], end[g] = k, i, e
+        count[comp[i]] -= 1
+        k -= count[comp[i]] == 0
+    return best, first, end
+
+
+def one_difference(group, d, comp):
+    """The most compositions with one mass difference per group. Table group -> n, d (median), rows of the window (positions in the input)."""
+    if not len(d):
+        return pd.DataFrame(dict(n=np.zeros(0, int), d=np.zeros(0))), []
+    ids, g = np.unique(group, return_inverse=True)
+    o = np.lexsort((d, g))
+    n, a, b = constant_difference(g[o].astype(np.int64), d[o], np.unique(comp, return_inverse=True)[1][o].astype(np.int64), DIFFERENCE_WIDTH)
+    rows = [o[x:y] for x, y in zip(a, b)]
+    return pd.DataFrame(dict(n=n, d=[float(np.median(d[r])) for r in rows]), index=ids), rows
 
 
 @njit(cache=True)

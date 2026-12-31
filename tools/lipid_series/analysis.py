@@ -7,10 +7,12 @@ import re
 import numpy as np
 import pandas as pd
 
+import kernels as K
 import series as S
-from edges import UNIT_MASS
+from edges import COS, MIN_MATCHED, TOL, UNIT_MASS
 from files import read_json
-from masses import C13, CH2, ELECTRON, FORMS, H2, form_mass, lipid_class, read_adduct  # noqa: F401
+from jit import njit, prange
+from masses import CH2, ELECTRON, FORMS, H2, form_mass, lipid_class, read_adduct
 
 LIPID = re.compile(r"fatty|acyl|glycer|phosphati|phosphosph|phosphochol|phosphoethanolamine|sphing|ceramid|steroid|sterol|cholest|ergost|stigmast|bile a|terpen|prostag|eicos|leukotr|thrombox|octadec|lineolic|"
                    r"carnitin|wax |saccharolip|vitamin d|retin|tocopher|triacyl|diacyl|n-acyl|androgen|estrogen|mineralocort|cardenol|bufanol|hopan|chain hydroxy acids|chain keto acids|glycolipid|withanol|limonoid|"
@@ -20,6 +22,9 @@ STUDY_DRT = 0.1           # min, co-elution between two runs of one study
 MIN_SHARED = 3            # compositions that must agree before two ions are called the same compounds
 UNKNOWN_MIN_MZ = 200.0
 POLYMER_LENGTH = 4
+# unspecific MS/MS: share of random nodes, off the lattice and 10 to 60 Da away, that are as similar as the partners of a series must be
+UNSPECIFIC, RANDOM_NODES, RANDOM_LEAST = 0.003, 4000, 1000
+RANDOM_NEAR, RANDOM_FAR, OFF_LATTICE = 10.0, 60.0, 0.03
 
 
 class Data:
@@ -54,12 +59,16 @@ class Data:
         rule, lib = (tier == "rule") & (fit == "yes"), (tier == "strict") & (fit == "yes")
         self.known_row = np.flatnonzero(rule | lib)          # positions in the table that is sorted by run and retention time
         self.kclass = np.array([lipid_class(x) or "named" if r else "library" for x, r in zip(name[self.known_row], rule[self.known_row])], dtype=object)
+        self.allspec = o          # row of spec.parquet, for the height profiles
+        z = np.load(f("heights.npz"))
+        self.hptr, self.h = z["ptr"], z["h"]
         ad = s.adduct.astype(str).to_numpy()[o][self.known_row]
         add = {a: read_adduct(a) for a in np.unique(ad)}
         self.kadd = np.array([add[a][1] if add[a] and add[a][0] == 1 and abs(add[a][2]) == 1 else np.nan for a in ad])
         self.kptr = np.searchsorted(self.allrun[self.known_row], np.arange(len(self.runs) + 1))
         r = s[s.node >= 0].sort_values(["node", "run", "rt"], kind="stable")
         self.rows = r[["run", "aid", "rt", "mzc"]].reset_index(drop=True)
+        self.rspec = r.index.to_numpy()
         self.rptr = np.searchsorted(r.node.to_numpy(), np.arange(len(n) + 1))
         self.rule = n.rule_class.to_numpy(dtype=object)
         self.lib = n.lib_name.to_numpy(dtype=object)
@@ -79,6 +88,44 @@ class Data:
         self.polymer_row = polymer(self.E, self.mz, self.ntol)
         self.polymer_ladder = S.ladder(self.off, self.pm, self.pi, np.array(sorted(UNIT_MASS.values())), 0.004, 0.05)
         self.polymer = (self.polymer_row >= POLYMER_LENGTH) | (self.polymer_ladder >= POLYMER_LENGTH)
+        self.top = K.top_peaks(self.off, self.pm.astype(np.float32), self.pi)
+        self._alike = np.full(len(n), -1.0)          # -1: not asked yet, nan: too few random nodes
+
+    def alike(self, nodes):
+        """Per node: share of random nodes that are as similar by accident (see UNSPECIFIC). A node keeps its value, whatever series it is in."""
+        todo = np.unique(nodes[self._alike[nodes] == -1])
+        for p in (1, -1):
+            q = todo[self.ion[todo] == p]
+            if len(q):
+                pool = np.random.default_rng(5).permutation(np.flatnonzero(self.usable & (self.ion == p)))
+                hit, seen = random_partners(q, pool, self.lead_mz, *self.top, off_lattice(), RANDOM_NODES, TOL, COS, MIN_MATCHED)
+                self._alike[q] = np.where(seen >= RANDOM_LEAST, hit / np.maximum(1, seen), np.nan)
+        return self._alike[nodes]
+
+
+def off_lattice():
+    """Table by mDa: precursor differences that count for random partners."""
+    d = np.arange(int(RANDOM_FAR * 1000) + 1) / 1000 + 0.0005
+    away = np.abs(d[:, None] - np.array([abs(n * CH2 + m * H2) for n in range(5) for m in range(-4, 5)])[None, :]).min(1)
+    return (d > RANDOM_NEAR) & (d < RANDOM_FAR) & (away > OFF_LATTICE)
+
+
+@njit(parallel=True, cache=True)
+def random_partners(q, pool, P, M, W, N, allow, sample, tol, cos, matched):
+    """Per node of q: the first `sample` nodes of the pool at an allowed precursor difference, and how many of them are similar."""
+    hit, seen = np.zeros(len(q), np.int64), np.zeros(len(q), np.int64)
+    for a in prange(len(q)):
+        x = q[a]
+        for y in pool:
+            d = int(abs(P[y] - P[x]) * 1000)
+            if d >= len(allow) or not allow[d]:
+                continue
+            s, m, _, _ = K.modified_cosine(P[x], M[x], W[x], N[x], P[y], M[y], W[y], N[y], tol)
+            hit[a] += s >= cos and m >= matched
+            seen[a] += 1
+            if seen[a] == sample:
+                break
+    return hit, seen
 
 
 def label(n, rule, lib):
@@ -170,13 +217,14 @@ def tests(D, p, T, rule, hide, rt_shift, delta):
     own = np.repeat(np.arange(len(T)), c)
     at = np.repeat(D.rptr[nd] - np.r_[0, np.cumsum(c)[:-1]], c) + np.arange(c.sum())
     q = pd.DataFrame(dict(series=T.series.to_numpy()[own], comp=T.comp.to_numpy()[own], c=T.c.to_numpy()[own], u=T.u.to_numpy()[own], node=T.node.to_numpy()[own], run=D.rows.run.to_numpy()[at],
-                          rt=D.rows.rt.to_numpy(float)[at] + rt_shift, mz=D.rows.mzc.to_numpy()[at]))
+                          rt=D.rows.rt.to_numpy(float)[at] + rt_shift, mz=D.rows.mzc.to_numpy()[at], spec=D.rspec[at]))
     q["study"] = D.study[q.run]
     g = q.groupby("series")
     R["spectra"], R["runs"], R["studies"] = g.size(), g.run.nunique(), g.study.nunique()
     R["instrument_makers"] = q.assign(m=D.runs.maker.to_numpy()[q.run]).groupby("series").m.nunique()
     R["maker"] = T.assign(m=D.maker[T.node]).groupby("series").m.agg(lambda v: v.value_counts().sort_index(kind="stable").sort_values(ascending=False, kind="stable").index[0])
     R["dia_share"] = T.assign(m=n.dia.to_numpy()[T.node]).groupby("series").m.mean()
+    R["dia_negative"] = (p == -1) & (R.dia_share >= 0.5)          # these series miss the 10 % chance level: marked, and left out of headline counts
     R["silico"] = T.assign(m=n.silico.to_numpy()[T.node] > 0).groupby("series").m.mean()
 
     # blank
@@ -184,6 +232,7 @@ def tests(D, p, T, rule, hide, rt_shift, delta):
     R["blank_share"], R["blank_tested"] = sh, k
     R["blank_tested"] = R.blank_tested.fillna(0).astype(int)
     R["blank"] = R.blank_share.fillna(0) >= S.HALF_SHARE
+    R["blank_ok"] = (R.blank_tested >= S.HALF_SHARE * ns) & ~R.blank
 
     # known class: same mass or homologous, similar MS/MS
     tol = S.pair_tolerance(D.ntol[E["i"]], D.ntol[E["j"]])
@@ -237,6 +286,22 @@ def tests(D, p, T, rule, hide, rt_shift, delta):
     R["ion_form_share"], R["ion_form"] = best / ns, form_of
     R["other_ion_form"] = (best >= MIN_SHARED) & (R.ion_form_share >= S.HALF_SHARE)
 
+    # another ion of a named class, whatever the ion is: one mass difference and the same height profile over the files
+    d = q.mz.to_numpy()[a] - D.allmz[D.known_row[b]]
+    z = np.abs(d) > 0.01
+    a, b, d = a[z], b[z], d[z]
+    r = S.profile_r(q.spec.to_numpy()[a], D.allspec[D.known_row[b]], D.hptr, D.h)
+    R["profile_tested"] = pd.Series(q.comp.to_numpy()[a[np.isfinite(r)]]).groupby(q.series.to_numpy()[a[np.isfinite(r)]]).nunique().reindex(R.index).fillna(0).astype(int)
+    z = r >= S.PROFILE_R
+    a, b, d, r = a[z], b[z], d[z], r[z]
+    names, cl = np.unique(D.kclass[b].astype(str), return_inverse=True)
+    x, rows = S.one_difference(q.series.to_numpy()[a] * (len(names) + 1) + cl, d, q.comp.to_numpy()[a])
+    x["series"], x["cls"], x["r"] = x.index // (len(names) + 1), [names[i] for i in x.index % (len(names) + 1)], [float(np.median(r[v])) for v in rows]
+    x = x.sort_values(["series", "n", "cls"], ascending=[True, False, True], kind="stable").drop_duplicates("series").set_index("series").reindex(R.index)
+    n_same = x.n.fillna(0).astype(int)
+    R["named_class_share"], R["named_class"], R["named_class_difference"], R["named_class_r"] = n_same / ns, x.cls, x.d, x.r
+    R["ion_of_named_class"] = (n_same >= MIN_SHARED) & (R.named_class_share >= S.HALF_SHARE)
+
     # member seen as a fragment in the MS/MS of a heavier ion at the same time
     a, b = S.coeluting(q.run.to_numpy(), q.rt.to_numpy(), D.allptr, D.allrt)
     z = D.allmz[b] > q.mz.to_numpy()[a] + 10
@@ -248,6 +313,14 @@ def tests(D, p, T, rule, hide, rt_shift, delta):
     R["fragment_of_known"] = (par[par.known].groupby("series").comp.nunique() / ns).reindex(R.index).fillna(0.0)
     R["fragment_of_any"] = (par.groupby("series").comp.nunique() / ns).reindex(R.index).fillna(0.0)
     R["in_source"] = (R.fragment_of_known >= S.HALF_SHARE) & (R.fragment_of_known * ns >= MIN_SHARED)
+
+    # a few common fragments are like many other spectra: no evidence that the members belong together
+    v = D.alike(T.node.to_numpy())
+    R["alike_by_accident"] = T.assign(v=v).groupby("series").v.median()
+    bad = np.zeros(len(D.mz), bool)
+    bad[T.node[v > UNSPECIFIC]] = True
+    R["unspecific_share"] = share(T, bad)[0]
+    R["unspecific"] = R.unspecific_share >= S.HALF_SHARE
 
     single(D, p, T, R, ns)
     return R
@@ -331,7 +404,7 @@ def families(D, found, drt=S.DRT, study_drt=STUDY_DRT, mass_shift=0.0, rt_shift=
         t = T[T.series.isin(R.index[R.passes])]
         for s, x, c, u in zip(t.series, t.node, t.c, t.u):
             a, b = D.rptr[x], D.rptr[x + 1]
-            M.append(pd.DataFrame(dict(p=p, series=s, node=x, c=c, u=u, run=D.rows.run.to_numpy()[a:b], rt=D.rows.rt.to_numpy(float)[a:b], mz=D.rows.mzc.to_numpy()[a:b])))
+            M.append(pd.DataFrame(dict(p=p, series=s, node=x, c=c, u=u, run=D.rows.run.to_numpy()[a:b], rt=D.rows.rt.to_numpy(float)[a:b], mz=D.rows.mzc.to_numpy()[a:b], spec=D.rspec[a:b])))
     key = {}
     for p, (R, T) in found.items():
         for s in R.index[R.passes]:
@@ -367,7 +440,10 @@ def families(D, found, drt=S.DRT, study_drt=STUDY_DRT, mass_shift=0.0, rt_shift=
     # 1. other ion forms in one run
     a, b = close("run", drt)
     pa, d = M.p.to_numpy()[a], M.mz.to_numpy()[a] - M.mz.to_numpy()[b]
-    z = (M.id.to_numpy()[a] != M.id.to_numpy()[b]) & (d > 1.5)
+    z = (M.id.to_numpy()[a] != M.id.to_numpy()[b]) & (d > 0.01)
+    a, b, d, pa = a[z], b[z], d[z], pa[z]
+    everything = a, b, d
+    z = d > 1.5
     a, b, d, pa = a[z], b[z], d[z], pa[z]
     for p in (1, -1):
         k = pa == p
@@ -385,14 +461,23 @@ def families(D, found, drt=S.DRT, study_drt=STUDY_DRT, mass_shift=0.0, rt_shift=
     x = x.groupby(["i", "j"]).a.nunique().reset_index()
     x = x[(x.a >= MIN_SHARED) & (x.a >= size[x.j] / 2)]
     joins.extend((int(r.i), int(r.j), "fragment", "", int(r.a)) for r in x.itertuples())
-    # 3. the other polarity of the same study
+    # 3. any other ion of the same compounds: one mass difference and the same height profile over the files
+    if mass_shift == 0:
+        a, b, d = everything
+        z = S.profile_r(M.spec.to_numpy()[a], M.spec.to_numpy()[b], D.hptr, D.h) >= S.PROFILE_R
+        a, b, d = a[z], b[z], d[z]
+        x, _ = S.one_difference(M.id.to_numpy()[a] * len(size) + M.id.to_numpy()[b], d, M.comp.to_numpy()[a])
+        i, j = x.index.to_numpy(int) // len(size), x.index.to_numpy(int) % len(size)
+        z = (x.n.to_numpy() >= MIN_SHARED) & (x.n.to_numpy() >= S.HALF_SHARE * np.minimum(size[i], size[j]))
+        joins.extend((int(v), int(w), "companion", "%.4f" % e, int(n)) for v, w, e, n in zip(i[z], j[z], x.d.to_numpy()[z], x.n.to_numpy()[z]))
+    # 4. the other polarity of the same study
     if len(found) == 2:
         a, b = close("study", study_drt)
         z = (M.p.to_numpy()[a] == 1) & (M.p.to_numpy()[b] == -1)
         a, b = a[z], b[z]
         t = [(form_mass(x) - ELECTRON - form_mass(y) - ELECTRON, f"{x} / {y}") for x in MAIN[1] for y in MAIN[-1]]
         count(a, b, M.mz.to_numpy()[a] - M.mz.to_numpy()[b], t, "polarity")
-    # 4. pieces of one series: same lattice, similar MS/MS, but no common run
+    # 5. pieces of one series: same lattice, similar MS/MS, but no common run
     for p, (R, T) in found.items():
         E = D.E[p]
         idn = np.full(len(D.mz), -1)
