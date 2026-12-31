@@ -136,7 +136,7 @@ There are three outcomes:
 
 - The answer belongs to this pack (ID and checksum).
 - Two or more different diagnostic ions; a loss of water, ammonia, CO2 and the like does not count. For "open: one telling ion" one is enough, but chain ions must be there.
-- An ether class needs an ion of its own ether chain. An ether known only at species level counts as a wrong annotation.
+- An ether class needs an ion of its own ether chain. An ether known only at species level counts as a wrong annotation. An alkyl chain on nitrogen makes an amine, not an ether, and is not asked.
 - The structure, the rule for the sum formula and the chains agree; the formula of the SMILES is computed when RDKit is there.
 - No ion is larger than the molecule, and no count is negative.
 - Series, members and tracks that the proposal names exist in the pack.
@@ -167,6 +167,7 @@ With every pass, every "one telling ion" and every series whose masses are off, 
 | chain ions | the chains seen in the ions add up to the composition. Asked of all stated ions together and of each kind alone; one of them must fit | half of the members, and at displaced masses at most half as often |
 | absent ions | ions that must be absent are absent | at most 10 % of the members |
 | contradictions | main ions that the structure cannot give; ions of another known class among them | at most 40 % of the intensity |
+| | the strongest ion or loss that the members share (at least 10 %) comes from breaks of bonds that break easily: between carbon, phosphorus or sulfur and a hetero atom, or beside a carbonyl group. An opened ring or a broken carbon chain may explain a weaker ion | must hold |
 | decoy | the same proposal with all fragment masses displaced | fewer than 2 diagnostic ions, at each of 6 displacements; none when the answer rests on one ion |
 | retention | longer chain later, more double bonds earlier, inside a run | 80 % of the runs, from 3 runs on |
 | level | the claimed level has its evidence, for example chain ions for L3-SC | |
@@ -192,7 +193,7 @@ The table for point 4 is made by `background.py` from spectra of known classes. 
 - Isomers: another arrangement of the same atoms that gives the same pieces can pass as well. Examples are a chain moved to another oxygen, and a methyl group moved from the head group to a chain.
 - The class in the strict sense. That needs a standard, or a second method. Another class whose head group has the same formula passes as a rule, for example another sugar, or methyl groups at another place of the head.
 - That the class is new. The table holds common classes only. Nothing that the program says means "new".
-- That the series is one class. No test asks whether two classes lie on one lattice; when both show the same head group ions, one of them can pass.
+- That the series is one class. No test asks whether two classes lie on one lattice; when both show the same head group ions, one of them can pass. Two tests for ions that exclude each other were tried. Both refused right answers, because members differ in energy and strength, so neither was taken.
 - That a formula is the only one for an ion. The verifier says how many others fit.
 
 All limits stand at the head of `verify.py`. They come from theory where theory gives one, and otherwise from known lipids. No unknown family was looked at.
@@ -224,7 +225,8 @@ All limits stand at the head of `verify.py`. They come from theory where theory 
 | not lipid | abstention |
 
 - **The truth rests on measured library spectra**, matched to at least two members. This holds for **every** class that counts as a right answer: one member is not enough. A record that says it is an annotation is not used, and a name that the lipid rules gave is no truth. A truth from a private library allows only the local form.
-- **A library name can be wrong.** Most records do not say whether a standard was measured, and a spectrum of a sample can hold a second lipid of the same mass. So when the strongest ions of a family belong to the head group of another class, a person has to look at the key before a refusal counts as an error.
+- **A library name can be wrong.** Most records do not say whether a standard was measured, and a spectrum of a sample can hold a second lipid of the same mass. So a record leaves when it shows, with at least 10 % of its strongest peak, an ion or a loss of a head group that its molecule does not hold. `foreign.py` asks this from `foreign_ions.tsv`: 130 ions and losses of textbook head groups in both ion modes, each with the group that it needs and how it was derived.
+  A record stays when a piece of its own molecule has the same mass. Examples are the immonium ion of leucine and the choline ion, dimethyl PE and PC in negative mode, and C10H13+ of a polyunsaturated chain, which lies 4 mDa beside ornithine. The rule of two members is asked again after that. A family whose own pack shows such an ion keeps its place when two possible records are left, and gets a mark in the key, because its members are mixtures.
 - **Mixtures** follow the same rule: each of the two classes has at least two members with such a spectrum, and both classes lie in the part that holds their families.
 - **No spectrum is in both parts**, and no class is a right answer in both. `blind.py check` asks all of this from the key.
 - **The class and its relatives are hidden**: names of neighbours, names from computed spectra, library neighbours and links are taken out of the pack.
@@ -245,7 +247,9 @@ The families of a wrong spacing are easy to refuse: they are unnamed spectra on 
 - **abstention**: right, or missed.
 - **false acceptance**: how many families without a right answer were accepted, for each kind of family on its own line. For unsolvable families it says how many of the accepted were in fact the right class.
 - **open: one telling ion**: on its own line, how many, how many of them have the right building blocks. They are not accepted.
-- **reading list**: every answer that a person must read, without the truth.
+- **reading list**: every answer that a person must read, without the truth. An accepted answer with "no match in the small table" is labelled "to be read by a person". It is not called new.
+- **report** (`families.tsv`, `groups.tsv`, `report` in `score.json`): one family counts once, with exact two-sided 95 % intervals. A family is solved when at least two thirds of its answers are accepted and right. One accepted answer that is not right makes a false acceptance. **A wrong class accepted in a solvable family** is a kind of its own, beside the four kinds of families without an answer.
+  Families of one group are related, so the shares over groups stand beside those over families. Every number is given again without the families that have the mark of a foreign ion. The report decides nothing.
 - **cost**: calls, tokens, time and price, from a table that the runner of the proposer writes.
 
 Pass limits for the use of a proposer, set before any model had run. All must be met on the locked part, in one run:

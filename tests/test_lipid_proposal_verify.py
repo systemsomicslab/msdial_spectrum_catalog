@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "tools"), str(HERE)]
 try:
     import test_lipid_proposal as base
-    from lipid_proposal import answers, background, blind, chem, files, ions, pack, score, structures, stub, verify
+    from lipid_proposal import answers, background, blind, chem, files, foreign, ions, pack, proposal, score, structures, stub, verify
 finally:
     del sys.path[:2]
 
@@ -260,6 +260,15 @@ class Verifier(Verified):
             v = self.changed(lambda x: wrong(x, level))
             self.assertEqual((v["verdict"], v["failed"], v["missing"]), ("open", [], ["diagnostic ions", "decoy"]), v)
 
+    def test_the_strongest_shared_ion_must_break_off_easily(self):
+        x = self.right["proposal"]
+        r = [ions.Reading(x, x["series"][0], self.pack["series"][0])]
+        t = verify.contradiction_test(r, structures.pieces(x), None, structures.pieces(x, easy=True))
+        self.assertEqual((t["result"], t["series"][0]["strongest_explained"]), ("pass", True))
+        t = verify.contradiction_test(r, structures.pieces(x), None, structures.Pieces({}))
+        self.assertEqual((t["result"], t["series"][0]["unexplained"], t["series"][0]["strongest_explained"]), ("fail", [], False))
+        self.assertIn("strongest", t["reason"])
+
     def test_a_dense_spectrum_fails_the_decoy(self):
         x = copy.deepcopy(self.pack)
         for m in x["series"][0]["members"]:
@@ -442,8 +451,11 @@ class Set(Verified):
         self.assertEqual((s["cost"]["price"], s["may_be_used"], s["accepted"]), (7.0, False, 1))
         self.assertIn(verify.READ["pass"], said)
         self.assertIn(verify.ONE_ION + ": 0 answers", said)
+        q = files.read_tsv(w / "score" / "families.tsv")
+        self.assertEqual([(r["solved"], r["false_acceptance"], r["accepted"]) for r in q], [("True", "", "1")])
+        self.assertIn("one family counts once", said)
         q = files.read_tsv(w / "score" / "reading_list.tsv")
-        self.assertEqual((len(q), sorted(q[0])), (1, ["claimed", "novelty", "pack_id", "repeat", "verdict", "why"]))          # and no truth
+        self.assertEqual((len(q), sorted(q[0])), (1, ["claimed", "label", "novelty", "pack_id", "repeat", "verdict", "why"]))          # and no truth
 
 
 class ScoreParts(unittest.TestCase):
@@ -465,6 +477,34 @@ class ScoreParts(unittest.TestCase):
         self.assertAlmostEqual(score.lower_bound(18, 20), 0.717, places=3)
         self.assertEqual(score.lower_bound(0, 5), 0.0)
         self.assertAlmostEqual(score.lower_bound(5, 5), 0.05 ** 0.2, places=6)
+        low, high = score.interval(0, 20)
+        self.assertEqual((low, round(high, 4)), (0.0, 0.1684))
+        self.assertEqual([round(v, 4) for v in score.interval(5, 7)], [0.2904, 0.9633])
+        self.assertEqual(score.interval(0, 0), (None, None))
+
+    def test_the_report_counts_families(self):
+        def rows(i, kind, group, *answers_, marked=False):
+            return [dict(pack_id="P%d" % i, repeat=n, kind=kind, group=group, marked=marked, outcome=o, verdict="pass" if a else "fail" if o == "proposal" else "abstention", structure=s, accepted=a, novelty=v)
+                    for n, (o, s, a, v) in enumerate(answers_, 1)]
+        right, other, no = ("proposal", "class", True, "known"), ("proposal", "same mass", True, verify.NO_MATCH), ("abstention", "", False, "")
+        q = rows(1, "solvable", "a", right, right, other) + rows(2, "solvable", "a", right, no, no) + rows(3, "solvable", "b", right, right, right, marked=True) + rows(4, "unsolvable", "b", no, no, right) + \
+            rows(5, "wrong spacing", "wrong spacing", no, no, no) + rows(6, "mixture", "mixture", no, ("proposal", "none is right", True, verify.NO_MATCH), no)
+        f = {r["pack_id"]: r for r in score.by_family(q)}
+        self.assertEqual([(f["P%d" % i]["solved"], f["P%d" % i]["false_acceptance"]) for i in range(1, 7)],
+                         [(True, score.WRONG_CLASS), (False, ""), (True, ""), (False, "unsolvable"), (False, ""), (False, "mixture")])          # one wrong answer of three is enough, one right one is not
+        self.assertTrue(f["P4"]["real_class"])
+        r = score.report(q)
+        n = {x["name"].strip(): (x["families"], x["of"]) for x in r["all"]}
+        self.assertEqual((n["solved"], n["groups with at least half of their solvable families solved"]), ((2, 3), (2, 2)))
+        self.assertEqual((n["false acceptance: " + score.WRONG_CLASS], n["of these: same mass, another head group"], n["of these: wrong"]), ((1, 3), (1, 3), (0, 3)))
+        self.assertEqual((n["false acceptance: unsolvable"], n["false acceptance: wrong spacing"], n["false acceptance: mixture"]), ((1, 1), (0, 1), (1, 1)))
+        self.assertEqual((n["false acceptance: all families without a right answer"], n["the same without a wrong spacing"], n["groups with a false acceptance"]), ((2, 3), (2, 2), (2, 2)))
+        self.assertNotIn("false acceptance: not lipid", n)          # nothing of nothing is no share
+        n = {x["name"].strip(): (x["families"], x["of"]) for x in r["without_marked"]}
+        self.assertEqual((r["marked"], n["solved"]), (1, (1, 2)))
+        self.assertEqual({k: r["no_match"][k] for k in ("answers", "families", "right", "wrong", "no_right_answer")}, dict(answers=2, families=2, right=0, wrong=1, no_right_answer=1))
+        self.assertIn("to be read by a person", r["no_match"]["label"])
+        self.assertEqual({g["group"]: (g["solved"], g["solvable"], g["false_acceptance"]) for g in r["groups"]}, {"a": (1, 2, 1), "b": (1, 1, 1), "mixture": (0, 0, 1), "wrong spacing": (0, 0, 0)})
 
 
 class Structures(unittest.TestCase):
@@ -479,6 +519,25 @@ class Structures(unittest.TestCase):
         for name, ion, charge, chains, want in [("PC", "C5H15NO4P", 1, (), True), ("PE", "C5H15NO4P", 1, (), False), ("PE", "C2H7NO4P", -1, (), True), ("PC", "C2H6NO4P", 1, (), False), ("PI", "C6H10O8P", -1, (), True),
                                                 ("SQDG", "C6H9O7S", -1, (), True), ("PC", "O2", -1, ("R1",), True), ("PC", "HO", -1, ("R1",), False), ("PI", "C5H15NO4P", 1, (), False)]:
             self.assertEqual(p[name].explains(F(ion), chains, charge), want, (name, ion))
+
+    def test_breaks_that_happen_easily(self):
+        def loss(smiles, kind, formula):
+            """Is what stays after this neutral loss from [M+H]+ a piece, after any break and after easy ones?"""
+            c = [dict(id="R1", type=kind)]
+            whole = structures.fixed_of_class(smiles, c)[0]
+            ion = {e: n for e, n in proposal.add(whole, {"H": 1}, {e: -n for e, n in F(formula).items()}).items() if n}
+            return [structures.pieces(dict(structure=dict(smiles=smiles), chains=c), easy=e).explains(ion, ("R1",), 1) for e in (False, True)]
+        self.assertEqual(loss("O({R1})CC(O)COP(=O)(O)OCCN", "acyl", "C2H8NO4P"), [True, True])
+        self.assertEqual(loss("N({R1})C(Cc1ccc(O)cc1)C(=O)O", "acyl", "CH2O2"), [True, True])          # beside a carboxyl group
+        self.assertEqual(loss("N({R1})C(Cc1ccc(O)cc1)C(=O)O", "acyl", "C6H6O"), [True, False])          # phenol, between two carbon atoms
+
+    def test_a_chain_on_nitrogen_is_no_ether(self):
+        for smiles, want in (("OCCN({R1})CCO", "N"), ("O({R1})CC(O)CO", "O"), ("C[N+](C)(C){R1}", "N"), ("N(C(=O)C){R1}", "N"), ("OCCS{R1}", "S"), ("OC(=O)c1ccccc1{R1}", "C"), ("OCC(O)CO", None)):
+            self.assertEqual(proposal.bound_to(smiles, "R1"), want, smiles)
+        x = lambda smiles, *kinds: dict(structure=dict(smiles=smiles), chains=[dict(id="R%d" % i, type=k) for i, k in enumerate(kinds, 1)])  # noqa: E731
+        self.assertEqual(proposal.ether_chains(x("OCCN({R1})CCO", "alkyl")), [])
+        self.assertEqual(proposal.ether_chains(x("O({R1})CC(O{R2})CO", "alkyl", "acyl")), ["R1"])
+        self.assertEqual(proposal.ether_chains(dict(structure=dict(blocks=[]), chains=[dict(id="R1", type="alkyl")])), ["R1"])          # nobody knows the atom
 
     def test_every_class_of_the_table_is_one_structure(self):
         cores = [c["core"] for c in self.classes.rows]
@@ -500,6 +559,53 @@ class Structures(unittest.TestCase):
         self.assertNotEqual(*[structures.core_of_class(s, a) for s in ("O({R1})CC(O{R2})CO", "O({R1})CC(O)CO{R2}")])
         self.assertEqual(*[structures.key(structures.core_of_class(s, a[:1])) for s in ("N({R1})CCc1c[nH]cn1", "N({R1})CCc1cnc[nH]1")])
         self.assertEqual(*[structures.building_blocks(structures.core_of_class(s, a)) for s in ("O({R1})CC(O{R2})CO", "O({R1})CC(O)CO{R2}")])
+
+
+class ForeignIons(unittest.TestCase):
+    """Library records whose strong ions their molecule cannot give. Invented peaks on textbook molecules."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.judge = foreign.Judge()
+        classes = verify.Classes()
+        cls.smiles = {n: structures.fill(classes.by_name[n]["structure"]["smiles"], structures.long_chains(classes.by_name[n]["chains"])) for n in ("PC", "PE", "DMPE", "PI", "PG", "SHexCer ;O2", "CAR")}
+
+    def ask(self, name, charge, peaks, precursor=800.0, adduct=""):
+        q = self.judge.foreign(self.smiles.get(name, name), charge, precursor, [p[0] for p in peaks], [p[1] for p in peaks], adduct)
+        return sorted("%s %s" % (r["kind"], r["formula"]) for r, _ in q)
+
+    def test_the_table(self):
+        rows = {(r["polarity"], r["kind"], r["formula"]): r for r in self.judge.rows}
+        self.assertEqual(len(rows), len(self.judge.rows))
+        for key, mz in {(1, "ion", "C5H15NO4P"): 184.0733, (-1, "ion", "C6H10O8P"): 241.0119, (1, "loss", "C2H8NO4P"): 141.0191, (-1, "ion", "HO4S"): 96.9601, (-1, "ion", "C4H11NO4P"): 168.0431}.items():
+            self.assertAlmostEqual(rows[key]["value"], mz, places=3)
+        self.assertTrue(all(r["derivation"] for r in self.judge.rows))
+
+    def test_an_ion_of_another_head_group(self):
+        self.assertEqual(self.ask("PE", 1, [(603.53, 1.0), (184.0733, 0.5)]), ["ion C5H15NO4P"])
+        self.assertEqual(self.ask("PE", 1, [(603.53, 1.0), (184.0733, 0.05)]), [])          # weak: a trace of another lipid
+        self.assertEqual(self.ask("PC", 1, [(184.0733, 1.0), (86.0964, 0.3), (104.1070, 0.2)]), [])
+        self.assertEqual(self.ask("PG", -1, [(255.233, 1.0), (241.0119, 0.4)]), ["ion C6H10O8P"])
+        self.assertEqual(self.ask("PI", -1, [(255.233, 1.0), (241.0119, 0.4)]), [])
+
+    def test_isobars_and_relatives_stay(self):
+        self.assertEqual(self.ask("DMPE", -1, [(255.233, 1.0), (168.0431, 0.4)]), [])          # from PE it would be foreign
+        self.assertEqual(self.ask("PE", -1, [(255.233, 1.0), (168.0431, 0.4)]), ["ion C4H11NO4P"])
+        self.assertEqual(self.ask("CCCCCCCCCCCCCCCC(=O)NC(CC(C)C)C(=O)O", 1, [(86.0964, 1.0)]), [])          # the immonium ion of leucine has the mass of the choline ion
+        self.assertEqual(self.ask("PE", 1, [(603.53, 1.0), (133.1012, 0.4), (147.1168, 0.3)]), [])          # C10H13 and C11H15 of a chain, 4 mDa from ornithine and lysine
+        self.assertEqual(self.ask("OCC(O)COC(=O)CCCC", 1, [(133.0972, 1.0)]), ["ion C5H13N2O2"])          # no chain that is long enough
+        lpe = "CCCCCCCCCCCCCCCC(=O)OCC(O)COP(=O)(O)OCCN"
+        self.assertEqual(self.ask(lpe, 1, [(313.274, 1.0), (282.2791, 0.2)], 454.293, "[M+H]+"), [])          # palmitoyl ethanolamide less water, and no sphingosine
+        self.assertEqual(self.ask("PC", 1, [(184.0733, 1.0), (282.2791, 0.2)]), ["ion C18H36NO"])
+        self.assertEqual(self.ask("SHexCer ;O2", -1, [(96.9601, 1.0)]), [])
+        self.assertEqual(self.ask("SHexCer ;O2", -1, [(96.9691, 1.0)]), ["ion H2O4P"])
+
+    def test_losses(self):
+        loss = [(800.0 - 141.0191, 1.0)]
+        self.assertEqual(self.ask("PC", 1, loss, adduct="[M+H]+"), ["loss C2H8NO4P"])
+        self.assertEqual(self.ask("PE", 1, loss, adduct="[M+H]+"), [])
+        self.assertEqual(self.ask("PC", 1, loss, adduct="[2M+H]+"), [])          # asked only of one molecule with one charge
+        self.assertEqual(self.ask("not a molecule", 1, loss), [])
 
 
 class BackgroundTable(unittest.TestCase):

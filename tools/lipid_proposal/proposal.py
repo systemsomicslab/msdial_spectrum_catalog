@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import collections
 import os
+import re
 import sys
 
 if __package__ in (None, ""):
@@ -39,6 +40,35 @@ def smiles_of_chain(kind, carbons, double_bonds):
     if n < 0 or m < 0 or (m and 1 + 3 * m > n):
         return None
     return start + "C" * (n - 3 * m) + "C=CC" * m
+
+
+def bound_to(smiles, chain):
+    """Element symbol of the atom that holds a chain in a general structure ('N' for R1 in "OCCN({R1})CCO"); None when it cannot be read. Plain text, so that it works without RDKit: no chain
+    stands first, so the atom is the last one before the chain that is not inside a closed branch."""
+    i = smiles.find("{%s}" % chain) - 1
+    while i >= 0:
+        c = smiles[i]
+        if c == ")":
+            depth = 1
+            while depth and i > 0:
+                i -= 1
+                depth += (smiles[i] == ")") - (smiles[i] == "(")
+        elif c == "]":
+            j = smiles.rfind("[", 0, i)
+            m = re.match(r"\d*([A-Z][a-z]?|[a-z])", smiles[j + 1:i])
+            return m[1].capitalize() if m else None
+        elif c == "}":
+            return None
+        elif c.isalpha():
+            return (smiles[i - 1:i + 1] if smiles[i - 1:i + 1] in ("Cl", "Br") else c).capitalize()
+        i -= 1
+    return None
+
+
+def ether_chains(x):
+    """Chains of a proposal that make it an ether: alkyl and 1-alkenyl chains, but for those on a nitrogen atom, which make an amine. When only building blocks are given, nobody knows the atom."""
+    smiles = x["structure"].get("smiles")
+    return [c["id"] for c in x["chains"] if c["type"] in ETHER and not (smiles and bound_to(smiles, c["id"]) == "N")]
 
 
 def formula_of_smiles(text):
@@ -110,8 +140,8 @@ def check(p, pack=None, checksum=None):
     elif len(telling) < 2:
         out.append("$.proposal.diagnostic: fewer than two different ions that say something about the class")
     # an ether needs an ion of its chain: the sum formula alone is that of an ester with one carbon and one oxygen moved
-    for k, c in chains.items():
-        if c["type"] in ETHER and x["level"] not in ("L4", "L5") and not any(k in i["chains"] and (len(i["chains"]) < len(chains) or len(chains) == 1) for i in x["chain_ions"] if i["pack_items"]):
+    for k in ether_chains(x):
+        if x["level"] not in ("L4", "L5") and not any(k in i["chains"] and (len(i["chains"]) < len(chains) or len(chains) == 1) for i in x["chain_ions"] if i["pack_items"]):
             out.append(f"$.proposal.chains: {k} is an ether chain without an ion of its own in the pack")
     smiles = x["structure"].get("smiles")
     if smiles is not None:

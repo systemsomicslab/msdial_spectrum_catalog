@@ -258,18 +258,18 @@ def chain_test(x, readings, pieces):
             ok, row = chain_share(r, own)
             numbers.append(row)
             best = bool(best) or ok
-    for c in x["chains"]:
-        if c["type"] in P.ETHER:
-            q = [(r, i) for r in readings for i in x["chain_ions"] if i["series"] == r.series["id"] and i["chains"] == [c["id"]]]
-            s = [I.seen(r, i, least=L.CHAIN_PEAK)["share"] for r, i in q if not shifted(r)]
-            if not q or (s and max(s) < CHAIN_SHARE):
-                bad.append(f"the ether chain {c['id']} has no ion of its own in half of the members")
+    ethers = P.ether_chains(x)
+    for c in ethers:
+        q = [(r, i) for r in readings for i in x["chain_ions"] if i["series"] == r.series["id"] and i["chains"] == [c]]
+        s = [I.seen(r, i, least=L.CHAIN_PEAK)["share"] for r, i in q if not shifted(r)]
+        if not q or (s and max(s) < CHAIN_SHARE):
+            bad.append(f"the ether chain {c} has no ion of its own in half of the members")
     if bad:
         return _t("fail", "; ".join(bad), series=numbers)
     if not best and unsure:
         return _t("not testable", _off(readings), series=numbers)
     if not best:
-        need = x["level"] in ("L3-SC", "L3-SP") or any(c["type"] in P.ETHER for c in x["chains"])
+        need = x["level"] in ("L3-SC", "L3-SP") or bool(ethers)
         return _t("fail" if need else "not testable", "the chain ions do not explain the composition of half of the members, or do so at displaced masses too" + ("" if need else "; the level claims no chains"), series=numbers)
     return _t("pass", "the chain ions explain the composition", series=numbers)
 
@@ -298,8 +298,9 @@ def absent_test(x, by):
     return _t("pass", "the ions are absent", ions=rows) if tested else _t("not testable", "the spectra do not reach these masses, or their masses are off", ions=rows)
 
 
-def contradiction_test(readings, pieces, background):
-    """Main ions that the structure does not explain, and ions that a known class shows instead."""
+def contradiction_test(readings, pieces, background, easy=None):
+    """Main ions that the structure does not explain, and ions that a known class shows instead. easy: pieces after breaks of bonds that break easily; the strongest ion or loss that the
+    members share must be one of them. That a structure can give an ion by opening a ring or breaking a carbon chain is no reason for the strongest one."""
     bad, numbers = [], []
     if all(shifted(r) for r in readings):
         return _t("not testable", _off(readings), series=numbers)
@@ -309,7 +310,11 @@ def contradiction_test(readings, pieces, background):
         t = I.explain_tracks(r, pieces, MAIN)
         total, left = sum(q[3] for q in t), [q for q in t if not q[4]]
         share = sum(q[3] for q in left) / total if total else 0.0
-        numbers.append(dict(series=r.series["id"], main_tracks=len(t), unexplained=[q[0] for q in left], share=share))
+        shared = [q for q in I.explain_tracks(r, easy or pieces, MAIN) if q[0][0] in "KW"]
+        top = max(shared, key=lambda q: q[3]) if shared else None
+        numbers.append(dict(series=r.series["id"], main_tracks=len(t), unexplained=[q[0] for q in left], share=share, strongest=top[0] if top else None, strongest_explained=top[4] if top else None))
+        if top and not top[4]:
+            bad.append(f"{r.series['id']}: {top[0]}, the strongest ion or loss that the members share, is not explained by breaks of bonds that break easily")
         if share > UNEXPLAINED:
             bad.append(f"{r.series['id']}: {share:.0%} of the main ions stay unexplained ({', '.join(q[0] for q in left[:5])})")
         for q in left if background is not None else ():
@@ -450,7 +455,7 @@ def verify(p, pack, checksum, classes, background=None, hidden=()):
     tests["chain ions"] = chain_test(x, readings, pieces)
     tests["absent ions"] = absent_test(x, by)
     tests[ISOTOPE] = isotope_partner_test(readings)
-    tests["contradictions"] = contradiction_test(readings, pieces, background)
+    tests["contradictions"] = contradiction_test(readings, pieces, background, X.pieces(x, easy=True))
     counting = [i["id"] for i in tests["diagnostic ions"]["ions"] if i["counts"]]
     one = len(counting) == 1 and tests["diagnostic ions"]["result"] == "fail" and all(i["passes"] for i in tests["diagnostic ions"]["ions"])
     tests["decoy"] = decoy_test(x, by, counting if one else ())

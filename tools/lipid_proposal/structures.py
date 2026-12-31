@@ -285,7 +285,18 @@ def _moves(inside, outside):
     return (-1, 1)
 
 
-def _pieces_of_smiles(smiles, kinds):
+def breaks_easily(b, chains=()):
+    """Is this a bond between carbon, phosphorus or sulfur and oxygen, nitrogen or sulfur, or one beside a carboxyl or carbonyl group? No ring, no bond between two other carbon atoms.
+    chains: atoms that belong to a chain; a chain does not leave its carboxyl group."""
+    if b.IsInRing() or b.GetBondTypeAsDouble() != 1:
+        return False
+    x, y = b.GetBeginAtom(), b.GetEndAtom()
+    if {x.GetSymbol(), y.GetSymbol()} & {"O", "N", "S"}:
+        return True
+    return not (x.GetIdx() in chains or y.GetIdx() in chains) and any(a.GetSymbol() == "C" and any(q.GetBondTypeAsDouble() == 2 and q.GetOtherAtom(a).GetSymbol() == "O" for q in a.GetBonds()) for a in (x, y))
+
+
+def _pieces_of_smiles(smiles, kinds, easy=False):
     text, number = smiles, {}
     for i, k in enumerate(sorted(kinds), 1):
         text = text.replace("{%s}" % k, "[*:%d]" % i)
@@ -301,9 +312,10 @@ def _pieces_of_smiles(smiles, kinds):
         hydrogen.append(c.pop("H", 0) if k else a.GetTotalNumHs())
         heavy.append(c)
         element.append("C" if k else a.GetSymbol())
-    bonds = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx(), b.IsInRing()) for b in x.GetBonds()]
+    tails = {i for i, k in enumerate(chain) if k and kinds[k] == "tail"}
+    bonds = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx(), not breaks_easily(b, tails) if easy else b.IsInRing()) for b in x.GetBonds()]          # with easy, what does not break stands as a bond of a ring that never opens
     out = {}
-    for mask in _subgraphs(x.GetNumAtoms(), bonds, [list(r) for r in x.GetRingInfo().BondRings()], CUTS):
+    for mask in _subgraphs(x.GetNumAtoms(), bonds, [] if easy else [list(r) for r in x.GetRingInfo().BondRings()], CUTS):
         at = [i for i in range(x.GetNumAtoms()) if mask >> i & 1]
         c = collections.Counter()
         for i in at:
@@ -335,17 +347,17 @@ def _pieces_of_blocks(blocks):
     return out
 
 
-def pieces(proposal):
-    """Pieces of the structure of a proposal; None when its SMILES cannot be read."""
+def pieces(proposal, easy=False):
+    """Pieces of the structure of a proposal; None when its SMILES cannot be read. easy: after breaks of bonds that break easily only; building blocks are such pieces already."""
     x = proposal["structure"]
     kinds = {c["id"]: c["type"] for c in proposal["chains"]}
-    t = _cached(x["smiles"], tuple(sorted(kinds.items()))) if x.get("smiles") else _pieces_of_blocks(x["blocks"])
+    t = _cached(x["smiles"], tuple(sorted(kinds.items())), easy) if x.get("smiles") else _pieces_of_blocks(x["blocks"])
     return None if t is None else Pieces(t)
 
 
 @functools.lru_cache(4096)
-def _cached(smiles, kinds):
-    return _pieces_of_smiles(smiles, dict(kinds))
+def _cached(smiles, kinds, easy=False):
+    return _pieces_of_smiles(smiles, dict(kinds), easy)
 
 
 def signature(fixed):

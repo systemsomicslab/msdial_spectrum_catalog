@@ -15,6 +15,9 @@ For each answer:
              answer (answers.py)
   abstention right for a family that nobody can solve, "missed" for a solvable one
 OUT/reading_list.tsv: every answer that a person must read (accepted, one telling ion, masses that are off). It holds no truth.
+OUT/families.tsv, groups.tsv and "report" in score.json: the result for a reader, one family counts once, with exact two-sided 95 % intervals (report() below). A family is solved when at least
+two thirds of its answers are accepted and right; one accepted answer that is not right makes a false acceptance. A wrong class in a solvable family is a kind of its own. Every number is given
+again without the families whose own pack shows a strong ion that no right class can give (foreign.py; `foreign_in_pack` in the key). The report decides nothing: LIMITS do.
 
 LIMITS hold what is asked of a proposer before its answers are used for new classes. They were set before any model had run. The locked part is scored only when it was opened."""
 from __future__ import annotations
@@ -34,6 +37,7 @@ from lipid_proposal import answers as A, background as B, blind, chem, files, io
 
 ORDER = ["class", "building blocks", "same mass", "wrong"]
 CLAIMS = ("proposal", V.ONE_ION)          # outcomes that name a class
+TO_READ = "to be read by a person: no match in the small table, which does not mean new"
 RULE = dict(false=0.01, of_reference=0.5, least=20)
 LIMITS = [
     ("right_of_accepted", ">=", 0.90, "accepted answers with the right building blocks or better"),
@@ -57,6 +61,11 @@ def lower_bound(k, n, alpha=0.05):
         p = (lo + hi) / 2
         lo, hi = (p, hi) if sum(math.comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(k, n + 1)) < alpha else (lo, p)
     return lo
+
+
+def interval(k, n, alpha=0.05):
+    """Exact two-sided interval of a share (Clopper and Pearson)."""
+    return (lower_bound(k, n, alpha / 2), 1 - lower_bound(n - k, n, alpha / 2)) if n else (None, None)
 
 
 def dry(f):
@@ -170,7 +179,7 @@ def reference_recall(entry, pack, checksum, classes, background, spectra):
 def score_one(entry, answer, pack, checksum, classes, background, spectra=None):
     """One answer to one family."""
     solvable = entry["kind"] == "solvable"
-    row = dict(pack_id=pack["pack_id"], kind=entry["kind"], group=entry.get("group") or entry["kind"], outcome="no answer", verdict="", structure="", accepted=False, failed="", novelty="", claimed="")
+    row = dict(pack_id=pack["pack_id"], kind=entry["kind"], group=entry.get("group") or entry["kind"], outcome="no answer", verdict="", structure="", accepted=False, failed="", novelty="", claimed="", marked=bool(entry.get("foreign_in_pack")))
     if answer is None:
         return row
     v = V.verify(answer, pack, checksum, classes, background, tuple(entry["hidden"]) + tuple(entry.get("names", ())))
@@ -221,6 +230,57 @@ def summary(rows):
                structure={k: sum(r["structure"] == k for r in solvable if r["outcome"] in CLAIMS) for k in (*ORDER, "wrong form")},
                by_kind={k: dict(answers=sum(r["kind"] == k for r in rows), abstained=sum(r["kind"] == k and r["outcome"] == "abstention" for r in rows), accepted=sum(r["kind"] == k and r["accepted"] for r in rows)) for k in kinds})
     return out
+
+
+WRONG_CLASS = "a wrong class in a solvable family"
+
+
+def by_family(rows):
+    """One row per family: what its answers were and one outcome."""
+    q = collections.defaultdict(list)
+    for r in rows:
+        q[r["pack_id"]].append(r)
+    out = []
+    for k, v in q.items():
+        good = lambda r: r["structure"] in ORDER[:2]  # noqa: E731
+        real, acc = v[0]["kind"] == "solvable", [r for r in v if r["accepted"]]
+        false = [r for r in acc if not (real and good(r))]
+        out.append(dict(pack_id=k, kind=v[0]["kind"], group=v[0]["group"], marked=v[0].get("marked", False), answers=len(v), accepted=len(acc), right=sum(real and good(r) for r in acc),
+                        solved=real and sum(map(good, acc)) >= 2 / 3 * len(v), false_acceptance=(WRONG_CLASS if real else v[0]["kind"]) if false else "",
+                        same_mass=any(r["structure"] == "same mass" for r in false), wrong=any(r["structure"] not in (*ORDER[:2], "same mass") for r in false), real_class=any(map(good, false)),
+                        one_telling_ion=sum(r["verdict"] == V.ONE_ION for r in v), open=sum(r["verdict"] == "open" for r in v), abstained=sum(r["outcome"] == "abstention" for r in v),
+                        missing=sum(r["outcome"] == "no answer" for r in v), no_match=sum(r["novelty"] == V.NO_MATCH for r in acc)))
+    return out
+
+
+def report(rows):
+    """{"all": lines, "without_marked": lines, "groups": ..., "no_match": ...}: shares of families, one family counts once, with exact 95 % intervals."""
+    families = by_family(rows)
+
+    def lines(q):
+        solvable, without = [f for f in q if f["kind"] == "solvable"], [f for f in q if f["kind"] in blind.ABSTAIN]
+        named = collections.defaultdict(list)
+        for f in q:
+            if f["kind"] in ("solvable", "unsolvable"):
+                named[f["group"]].append(f)
+        half = [sum(f["solved"] for f in v if f["kind"] == "solvable") >= 0.5 * sum(f["kind"] == "solvable" for f in v) for v in named.values() if any(f["kind"] == "solvable" for f in v)]
+        out = [("solved", sum(f["solved"] for f in solvable), len(solvable)), ("groups with at least half of their solvable families solved", sum(half), len(half))]
+        out += [("false acceptance: " + k, sum(bool(f["false_acceptance"]) for f in without if f["kind"] == k), sum(f["kind"] == k for f in without)) for k in blind.ABSTAIN]
+        out += [("false acceptance: all families without a right answer", sum(bool(f["false_acceptance"]) for f in without), len(without)),
+                ("the same without a wrong spacing", sum(bool(f["false_acceptance"]) for f in without if f["kind"] != "wrong spacing"), sum(f["kind"] != "wrong spacing" for f in without)),
+                ("false acceptance: " + WRONG_CLASS, sum(bool(f["false_acceptance"]) for f in solvable), len(solvable)),
+                ("   of these: same mass, another head group", sum(f["same_mass"] for f in solvable), len(solvable)), ("   of these: wrong", sum(f["wrong"] for f in solvable), len(solvable)),
+                ("groups with a false acceptance", sum(any(f["false_acceptance"] for f in v) for v in named.values()), len(named))]
+        return [dict(name=a, families=k, of=n, share=k / n, low=interval(k, n)[0], high=interval(k, n)[1]) for a, k, n in out if n]
+    groups = collections.defaultdict(list)
+    for f in families:
+        groups[f["group"]].append(f)
+    seen = [r for r in rows if r["accepted"] and r["novelty"] == V.NO_MATCH]
+    return dict(all=lines(families), marked=sum(f["marked"] for f in families), without_marked=lines([f for f in families if not f["marked"]]),
+                groups=[dict(group=k, families=len(v), solvable=sum(f["kind"] == "solvable" for f in v), solved=sum(f["solved"] for f in v), without_answer=sum(f["kind"] != "solvable" for f in v),
+                             false_acceptance=sum(bool(f["false_acceptance"]) for f in v)) for k, v in sorted(groups.items())],
+                no_match=dict(label=TO_READ, answers=len(seen), families=len({r["pack_id"] for r in seen}), right=sum(r["kind"] == "solvable" and r["structure"] in ORDER[:2] for r in seen),
+                              wrong=sum(r["kind"] == "solvable" and r["structure"] not in ORDER[:2] for r in seen), no_right_answer=sum(r["kind"] != "solvable" for r in seen)))
 
 
 def decide(s):
@@ -292,7 +352,12 @@ def main(argv=None):
     limits, ok = decide(s)
     os.makedirs(a.out, exist_ok=True)
     files.write_tsv([{k: ("" if r.get(k) is None else r.get(k)) for k in COLUMNS} for r in rows], COLUMNS, os.path.join(a.out, "answers.tsv"))
-    files.write_tsv([dict(r, why=r["read"]) for r in rows if r.get("read")], ["pack_id", "repeat", "verdict", "claimed", "novelty", "why"], os.path.join(a.out, "reading_list.tsv"))
+    files.write_tsv([dict(r, why=r["read"], label=TO_READ if r["novelty"] == V.NO_MATCH else "") for r in rows if r.get("read")], ["pack_id", "repeat", "verdict", "claimed", "novelty", "label", "why"], os.path.join(a.out, "reading_list.tsv"))
+    rep = report(rows)
+    fam = by_family(rows)
+    files.write_tsv(fam, list(fam[0]) if fam else ["pack_id"], os.path.join(a.out, "families.tsv"))
+    files.write_tsv(rep["groups"], ["group", "families", "solvable", "solved", "without_answer", "false_acceptance"], os.path.join(a.out, "groups.tsv"))
+    s["report"] = rep
     s.update(part=a.part, form=a.form, limits=[dict(zip(("name", "value", "limit", "result", "meaning"), r)) for r in limits], may_be_used=ok and a.part == "locked")
     if a.runs:
         s["cost"] = cost(files.read_tsv(a.runs), a.price_in, a.price_out)
@@ -304,6 +369,14 @@ def main(argv=None):
     v = s["one_telling_ion"]
     print("%s: %d answers, not accepted; %d said so by the proposer itself; %d with the right building blocks; %s" % (V.ONE_ION, v["answers"], v["said_by_the_proposer"], v["right_building_blocks"], v["by_kind"]))
     print("to be read by a person:", s["to_be_read"], "(reading_list.tsv)")
+    print("one family counts once, exact 95 % intervals:")
+    for title, q in (("all families", rep["all"]), ("without %d families whose own pack shows a strong ion that no right class can give" % rep["marked"], rep["without_marked"] if rep["marked"] else [])):
+        if q:
+            print(" ", title)
+        for r in q:
+            print("    %-68s %3d of %3d  %3.0f %% (%.0f to %.0f)" % (r["name"], r["families"], r["of"], 100 * r["share"], 100 * r["low"], 100 * r["high"]))
+    v = rep["no_match"]
+    print("%s: %d accepted answers in %d families; right %d, wrong %d, in families without a right answer %d" % (v["label"], v["answers"], v["families"], v["right"], v["wrong"], v["no_right_answer"]))
     if s["accepted"]:
         print("Every pass:", V.READ["pass"])
     print("part", a.part, "- decides about the use" if a.part == "locked" else "- for tuning only, decides nothing")
