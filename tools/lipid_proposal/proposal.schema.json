@@ -1,0 +1,502 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "lipid-class-proposal/2",
+ "title": "Proposal of a lipid class for one evidence pack, or an abstention",
+ "description": "Every formula is fixed + one unit CnH(2n-2m) for each named chain (n carbon atoms, m double bonds). An ion is written with its charge: its formula is that of the ion, H+ included; a loss is neutral.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["schema", "pack_id", "pack_checksum", "proposer", "outcome"],
+ "properties": {
+  "schema": {"const": "lipid-class-proposal/2"},
+  "pack_id": {
+   "type": "string",
+   "pattern": "^P[0-9a-f]{12}$"
+  },
+  "pack_checksum": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{64}$",
+   "description": "sha256 of the pack file that was read."
+  },
+  "proposer": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["kind", "name", "version"],
+   "properties": {
+    "kind": {
+     "enum": ["person", "program", "language model"]
+    },
+    "name": {"type": "string", "minLength": 1},
+    "version": {"type": "string", "minLength": 1}
+   }
+  },
+  "outcome": {
+   "enum": ["proposal", "open: one telling ion", "abstention"],
+   "description": "open: one telling ion = the class shows only one ion or loss of its head group, and chain ions. It holds a proposal like any other, is never counted as accepted, and goes to a person."
+  },
+  "abstention": {"$ref": "#/$defs/abstention"},
+  "proposal": {"$ref": "#/$defs/proposal"}
+ },
+ "anyOf": [
+  {
+   "required": ["proposal"],
+   "properties": {
+    "outcome": {
+     "enum": ["proposal", "open: one telling ion"]
+    }
+   }
+  },
+  {
+   "required": ["abstention"],
+   "properties": {
+    "outcome": {"const": "abstention"}
+   }
+  }
+ ],
+ "$defs": {
+  "abstention": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["reason", "explanation"],
+   "properties": {
+    "reason": {
+     "enum": [
+      "fewer than two diagnostic ions",
+      "ion form not settled",
+      "several classes fit equally well",
+      "not one family",
+      "known class",
+      "background or contaminant",
+      "not a lipid",
+      "evidence contradicts itself",
+      "other"
+     ]
+    },
+    "explanation": {"type": "string", "minLength": 1},
+    "would_help": {
+     "type": "array",
+     "items": {"type": "string", "minLength": 1}
+    }
+   }
+  },
+  "proposal": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "level",
+    "class_name",
+    "chains",
+    "structure",
+    "sum_formula",
+    "series",
+    "diagnostic",
+    "chain_ions",
+    "absent",
+    "nearest_known_class",
+    "alternatives",
+    "confidence"
+   ],
+   "properties": {
+    "level": {
+     "enum": ["L3-SP", "L3-SC", "L3-SI", "L3-CP", "L4", "L5"],
+     "description": "L3 with candidates (SP: a short closed list of structures; SC: chains known; SI: a diagnostic substructure; CP: the class only), L4: one formula, L5: the exact mass only."
+    },
+    "class_name": {"type": "string", "minLength": 1},
+    "chains": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "carbons", "double_bonds"],
+      "properties": {
+       "id": {
+        "type": "string",
+        "pattern": "^R[0-9]+$"
+       },
+       "type": {
+        "enum": ["acyl", "alkyl", "1-alkenyl", "tail", "other"]
+       },
+       "carbons": {
+        "type": "array",
+        "items": {"type": "integer", "minimum": 1},
+        "minItems": 2,
+        "maxItems": 2
+       },
+       "double_bonds": {
+        "type": "array",
+        "items": {"type": "integer", "minimum": 0},
+        "minItems": 2,
+        "maxItems": 2
+       }
+      },
+      "description": "tail: a hydrocarbon end that is not counted from a functional group, for example of a sphingoid base. Hydroxyl groups on a chain go into the fixed part."
+     },
+     "minItems": 1
+    },
+    "structure": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [],
+     "properties": {
+      "smiles": {
+       "type": "string",
+       "description": "SMILES of the class; {R1} stands for a whole chain, beginning with the atom that is bound: C(=O)CC... for acyl, CC... for alkyl and tail, C=CC... for 1-alkenyl."
+      },
+      "blocks": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "fixed", "chains"],
+        "properties": {
+         "name": {"type": "string", "minLength": 1},
+         "fixed": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+           "C": {"type": "integer"},
+           "H": {"type": "integer"},
+           "N": {"type": "integer"},
+           "O": {"type": "integer"},
+           "P": {"type": "integer"},
+           "S": {"type": "integer"},
+           "F": {"type": "integer"},
+           "Cl": {"type": "integer"},
+           "Br": {"type": "integer"},
+           "I": {"type": "integer"},
+           "Si": {"type": "integer"},
+           "Na": {"type": "integer"},
+           "K": {"type": "integer"},
+           "Li": {"type": "integer"}
+          },
+          "description": "Element counts. A negative count is allowed where the whole formula with its chains has none."
+         },
+         "chains": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "pattern": "^R[0-9]+$"
+          }
+         }
+        }
+       }
+      },
+      "bonds": {"type": "string", "minLength": 1}
+     },
+     "anyOf": [
+      {
+       "required": ["smiles"]
+      },
+      {
+       "required": ["blocks", "bonds"]
+      }
+     ]
+    },
+    "sum_formula": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["fixed", "chains"],
+     "properties": {
+      "fixed": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "C": {"type": "integer"},
+        "H": {"type": "integer"},
+        "N": {"type": "integer"},
+        "O": {"type": "integer"},
+        "P": {"type": "integer"},
+        "S": {"type": "integer"},
+        "F": {"type": "integer"},
+        "Cl": {"type": "integer"},
+        "Br": {"type": "integer"},
+        "I": {"type": "integer"},
+        "Si": {"type": "integer"},
+        "Na": {"type": "integer"},
+        "K": {"type": "integer"},
+        "Li": {"type": "integer"}
+       },
+       "description": "Element counts. A negative count is allowed where the whole formula with its chains has none."
+      },
+      "chains": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^R[0-9]+$"
+       },
+       "minItems": 1
+      }
+     },
+     "description": "The neutral molecule: fixed + CnH(2n-2m) with n and m summed over the chains."
+    },
+    "series": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["series", "ion_form", "member", "carbons", "double_bonds"],
+      "properties": {
+       "series": {
+        "type": "string",
+        "pattern": "^s[0-9]+$"
+       },
+       "ion_form": {
+        "type": "string",
+        "pattern": "^\\[\\d*M[^\\]]*\\]\\d*[+-]$"
+       },
+       "member": {
+        "type": "string",
+        "pattern": "^s[0-9]+m[0-9]+$"
+       },
+       "carbons": {"type": "integer", "minimum": 1},
+       "double_bonds": {"type": "integer", "minimum": 0}
+      },
+      "description": "Ion form of a series, and the sum of carbon atoms and double bonds of one of its members; all others follow from c and db."
+     },
+     "minItems": 1
+    },
+    "diagnostic": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "series", "kind", "fixed", "chains", "origin", "pack_items"],
+      "properties": {
+       "id": {
+        "type": "string",
+        "pattern": "^[A-Z][0-9]+$"
+       },
+       "series": {
+        "type": "string",
+        "pattern": "^s[0-9]+$"
+       },
+       "kind": {
+        "enum": ["ion", "loss"]
+       },
+       "fixed": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "C": {"type": "integer"},
+         "H": {"type": "integer"},
+         "N": {"type": "integer"},
+         "O": {"type": "integer"},
+         "P": {"type": "integer"},
+         "S": {"type": "integer"},
+         "F": {"type": "integer"},
+         "Cl": {"type": "integer"},
+         "Br": {"type": "integer"},
+         "I": {"type": "integer"},
+         "Si": {"type": "integer"},
+         "Na": {"type": "integer"},
+         "K": {"type": "integer"},
+         "Li": {"type": "integer"}
+        },
+        "description": "Element counts. A negative count is allowed where the whole formula with its chains has none."
+       },
+       "chains": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^R[0-9]+$"
+        }
+       },
+       "origin": {"type": "string", "minLength": 1},
+       "pack_items": {
+        "type": "array",
+        "items": {"type": "string", "minLength": 1},
+        "minItems": 1
+       }
+      },
+      "description": "pack_items: ids of the tracks of the pack that show it."
+     },
+     "minItems": 1,
+     "description": "At least two for the outcome 'proposal'. One is enough for the outcome 'open: one telling ion', together with chain ions."
+    },
+    "chain_ions": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "series", "kind", "fixed", "chains", "origin", "pack_items"],
+      "properties": {
+       "id": {
+        "type": "string",
+        "pattern": "^[A-Z][0-9]+$"
+       },
+       "series": {
+        "type": "string",
+        "pattern": "^s[0-9]+$"
+       },
+       "kind": {
+        "enum": ["ion", "loss"]
+       },
+       "fixed": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "C": {"type": "integer"},
+         "H": {"type": "integer"},
+         "N": {"type": "integer"},
+         "O": {"type": "integer"},
+         "P": {"type": "integer"},
+         "S": {"type": "integer"},
+         "F": {"type": "integer"},
+         "Cl": {"type": "integer"},
+         "Br": {"type": "integer"},
+         "I": {"type": "integer"},
+         "Si": {"type": "integer"},
+         "Na": {"type": "integer"},
+         "K": {"type": "integer"},
+         "Li": {"type": "integer"}
+        },
+        "description": "Element counts. A negative count is allowed where the whole formula with its chains has none."
+       },
+       "chains": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^R[0-9]+$"
+        }
+       },
+       "origin": {"type": "string", "minLength": 1},
+       "pack_items": {
+        "type": "array",
+        "items": {"type": "string", "minLength": 1}
+       }
+      }
+     }
+    },
+    "absent": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "series", "kind", "fixed", "chains", "origin"],
+      "properties": {
+       "id": {
+        "type": "string",
+        "pattern": "^[A-Z][0-9]+$"
+       },
+       "series": {
+        "type": "string",
+        "pattern": "^s[0-9]+$"
+       },
+       "kind": {
+        "enum": ["ion", "loss"]
+       },
+       "fixed": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "C": {"type": "integer"},
+         "H": {"type": "integer"},
+         "N": {"type": "integer"},
+         "O": {"type": "integer"},
+         "P": {"type": "integer"},
+         "S": {"type": "integer"},
+         "F": {"type": "integer"},
+         "Cl": {"type": "integer"},
+         "Br": {"type": "integer"},
+         "I": {"type": "integer"},
+         "Si": {"type": "integer"},
+         "Na": {"type": "integer"},
+         "K": {"type": "integer"},
+         "Li": {"type": "integer"}
+        },
+        "description": "Element counts. A negative count is allowed where the whole formula with its chains has none."
+       },
+       "chains": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^R[0-9]+$"
+        }
+       },
+       "origin": {"type": "string", "minLength": 1}
+      }
+     },
+     "description": "Ions that must not be seen if the proposal is right, or that a rival class would show."
+    },
+    "nearest_known_class": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["name", "more", "less", "difference"],
+     "properties": {
+      "name": {"type": "string", "minLength": 1},
+      "more": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "C": {"type": "integer"},
+        "H": {"type": "integer"},
+        "N": {"type": "integer"},
+        "O": {"type": "integer"},
+        "P": {"type": "integer"},
+        "S": {"type": "integer"},
+        "F": {"type": "integer"},
+        "Cl": {"type": "integer"},
+        "Br": {"type": "integer"},
+        "I": {"type": "integer"},
+        "Si": {"type": "integer"},
+        "Na": {"type": "integer"},
+        "K": {"type": "integer"},
+        "Li": {"type": "integer"}
+       },
+       "description": "Element counts. A negative count is allowed where the whole formula with its chains has none."
+      },
+      "less": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "C": {"type": "integer"},
+        "H": {"type": "integer"},
+        "N": {"type": "integer"},
+        "O": {"type": "integer"},
+        "P": {"type": "integer"},
+        "S": {"type": "integer"},
+        "F": {"type": "integer"},
+        "Cl": {"type": "integer"},
+        "Br": {"type": "integer"},
+        "I": {"type": "integer"},
+        "Si": {"type": "integer"},
+        "Na": {"type": "integer"},
+        "K": {"type": "integer"},
+        "Li": {"type": "integer"}
+       },
+       "description": "Element counts. A negative count is allowed where the whole formula with its chains has none."
+      },
+      "difference": {"type": "string", "minLength": 1}
+     }
+    },
+    "alternatives": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["class_name", "why_less_likely", "told_apart_by"],
+      "properties": {
+       "class_name": {"type": "string", "minLength": 1},
+       "why_less_likely": {"type": "string", "minLength": 1},
+       "told_apart_by": {"type": "string", "minLength": 1}
+      }
+     }
+    },
+    "confidence": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["grade", "statement", "open_points"],
+     "properties": {
+      "grade": {
+       "enum": ["high", "medium", "low"]
+      },
+      "statement": {"type": "string", "minLength": 1},
+      "open_points": {
+       "type": "array",
+       "items": {"type": "string", "minLength": 1}
+      }
+     }
+    }
+   }
+  }
+ }
+}
