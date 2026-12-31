@@ -84,6 +84,9 @@ B 6 to 7, C 4 to 5, D less.
 - `dia_negative`: every series of the family is negative and comes from data independent MS/MS. Such series miss the chance level of
   10 % and are left out of the headline counts in `gates.json`.
 - `strict`: ions of fatty chains, no close known class, blank `passed`, not DIA negative, band A to C. Series that are DIA negative lend no evidence to it.
+- "Close known class": at least half of the members reach a modified cosine of 0.6 with one class that a rule names, and the median of the best
+  values of these members is 0.7 or more. This leaves out at least as many families as "half of the members reach 0.7".
+- A family can be `strict` and still be an ion of a named lipid that `ion_of_named_class` misses (see the next section). Read every one before use.
 - `wide`: bands A and B, not DIA negative.
 - `false_share` with `false_share_low` and `false_share_high` (5th to 95th percentile): the expected share of families of the same band that are no lipid compounds of
   their own. It combines, as if they were independent, families at wrong spacings, background among the families without a passed blank test
@@ -104,7 +107,8 @@ B 6 to 7, C 4 to 5, D less.
 - Two amino acids are not tested. A rule from residue masses with immonium and y1 ions had almost no chance hits but found fewer than half of the known dipeptides, the share that was demanded beforehand. Series of dipeptides can therefore still be in the list.
 - The chance level (wrong spacings instead of CH2) counts series that arise by accident of mass. Homologues of other
   compounds have the right spacing, so it says nothing about them. `--what non-lipid` does, from the few families that a library names.
-- The false share leaves out other ions of named lipids that the height test cannot see (few files, weaker correlation).
+- The false share leaves out other ions of named lipids that `ion_of_named_class` misses. The main reason is that the lipid has no name in its other
+  ion form in enough compositions of the series; few files and weaker correlation come second. The true share can be clearly higher.
 - `lipid_evidence` by mass defect alone is weak below about m/z 450.
 - Pairs whose order of retention cannot be predicted (one more double bond for two more carbon atoms) do not link a
   series, so highly unsaturated members can be missing.

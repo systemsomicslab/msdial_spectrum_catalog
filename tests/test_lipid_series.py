@@ -238,12 +238,12 @@ class OtherIonsOfOneCompound(unittest.TestCase):
 
     def test_one_constant_difference(self):
         """Group 7: four compositions within 4 mDa and stray ones. Group 9: many rows, all of one composition."""
-        d = np.array([57.9580, 57.9600, 12.0, 57.9571, 57.9590, 57.9700, 30.0, 20.0, 20.0001, 20.0002])
+        d = np.array([41.3010, 41.3030, 12.0, 41.3001, 41.3020, 41.3130, 30.0, 20.0, 20.0001, 20.0002])
         g = np.array([7, 7, 7, 7, 7, 7, 7, 9, 9, 9])
         c = np.array([0, 1, 2, 3, 4, 5, 1, 0, 0, 0])
         t, rows = S.one_difference(g, d, c)
         self.assertEqual(t.n.to_dict(), {7: 4, 9: 1})
-        self.assertAlmostEqual(t.d[7], 57.9585, places=6)
+        self.assertAlmostEqual(t.d[7], 41.3015, places=6)
         self.assertEqual(sorted(rows[0]), [0, 1, 3, 4])
         self.assertEqual(len(S.one_difference(g[:0], d[:0], c[:0])[0]), 0)
 
