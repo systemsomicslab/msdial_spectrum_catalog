@@ -1,0 +1,1067 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "lipid-evidence-pack/1",
+ "title": "Evidence pack of one family of lipid-like MS/MS",
+ "description": "x-share says what a pack for sharing may hold: never = only the local form; rule_names = only when the policy allows names given by lipid rules. Every other key may be in both forms.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["schema", "form", "pack_id", "policy", "limits", "sources", "family", "series", "relations", "occurrence", "blank"],
+ "properties": {
+  "schema": {"const": "lipid-evidence-pack/1"},
+  "form": {
+   "enum": ["local", "shareable"]
+  },
+  "pack_id": {
+   "type": "string",
+   "pattern": "^P[0-9a-f]{12}$",
+   "description": "Checksum of the members of the family; the same in both forms."
+  },
+  "policy": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["licences", "rule_names", "run_shift"],
+   "properties": {
+    "licences": {
+     "type": "array",
+     "items": {
+      "enum": ["open", "citation", "terms", "nc_nd", "unknown"]
+     },
+     "uniqueItems": true
+    },
+    "rule_names": {"type": "boolean"},
+    "run_shift": {"type": "boolean"}
+   },
+   "description": "What the author allowed for this pack: licence classes of the studies, names given by lipid rules, the mass shift of a run (it comes from named compounds)."
+  },
+  "limits": {"type": "object", "description": "The limits that were used."},
+  "sources": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["id", "kind", "licence"],
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^(S|R|L)[0-9]+$"
+     },
+     "kind": {
+      "enum": ["study", "lipid_rules", "private_library", "public_database"]
+     },
+     "accession": {"type": "string", "minLength": 1},
+     "repository": {"type": "string", "minLength": 1},
+     "licence_text": {"type": "string"},
+     "licence": {
+      "enum": ["open", "citation", "terms", "nc_nd", "unknown", "private"]
+     },
+     "spectra": {"type": "integer", "minimum": 0},
+     "name": {"type": "string", "minLength": 1}
+    }
+   },
+   "minItems": 1,
+   "description": "Every item names its sources by id in the key from; licence is the strictest class among them."
+  },
+  "family": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["series", "members", "spectra", "studies", "polarities", "from", "licence"],
+   "properties": {
+    "series": {"type": "integer", "minimum": 1},
+    "members": {"type": "integer", "minimum": 1},
+    "spectra": {"type": "integer", "minimum": 1},
+    "studies": {"type": "integer", "minimum": 1},
+    "polarities": {
+     "type": "array",
+     "items": {
+      "enum": [1, -1]
+     },
+     "minItems": 1,
+     "uniqueItems": true
+    },
+    "from": {"$ref": "#/$defs/from"},
+    "licence": {"$ref": "#/$defs/licence"}
+   }
+  },
+  "series": {
+   "type": "array",
+   "items": {"$ref": "#/$defs/series"},
+   "minItems": 1
+  },
+  "relations": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["a", "b", "difference", "members", "of", "runs", "forms", "from", "licence"],
+    "properties": {
+     "a": {"type": "string", "minLength": 1},
+     "b": {"type": "string", "minLength": 1},
+     "difference": {"type": "number"},
+     "members": {"type": "integer", "minimum": 1},
+     "of": {"type": "integer", "minimum": 1},
+     "runs": {"type": "integer", "minimum": 1},
+     "forms": {
+      "type": "array",
+      "items": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^\\[\\d*M[^\\]]*\\]\\d*[+-]$"
+       },
+       "minItems": 2,
+       "maxItems": 2
+      }
+     },
+     "from": {"$ref": "#/$defs/from"},
+     "licence": {"$ref": "#/$defs/licence"}
+    }
+   },
+   "description": "Two series that co-elute at one mass difference (a minus b): other ions of the same compounds. forms: every pair of common ion forms with this difference; empty when none fits."
+  },
+  "neighbours": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "compound_class",
+     "kind",
+     "members",
+     "pairs",
+     "cosine",
+     "matched_peaks",
+     "pairs_with_the_same_known_adduct",
+     "supports",
+     "from",
+     "licence"
+    ],
+    "properties": {
+     "compound_class": {"type": "string", "minLength": 1},
+     "kind": {
+      "enum": ["lipid_rule", "private_library"]
+     },
+     "members": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "minItems": 1
+     },
+     "pairs": {"type": "integer", "minimum": 1},
+     "cosine": {"type": "number", "minimum": 0, "maximum": 1},
+     "matched_peaks": {"type": "integer", "minimum": 1},
+     "pairs_with_the_same_known_adduct": {"type": "integer", "minimum": 0},
+     "supports": {
+      "enum": ["same class or shared substructure", "grouping only"]
+     },
+     "names": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "x-share": "never",
+      "description": "Names of the neighbours."
+     },
+     "from": {"$ref": "#/$defs/from"},
+     "licence": {"$ref": "#/$defs/licence"}
+    }
+   },
+   "x-share": "rule_names",
+   "description": "Named spectra that are neighbours by rule B (docs/ms2_neighbours.md), not co-eluting, both precursors from m/z 400, no two different known adducts."
+  },
+  "in_silico": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["name", "compound_class", "members", "spectra", "from", "licence"],
+    "properties": {
+     "name": {"type": "string", "minLength": 1},
+     "compound_class": {"type": "string"},
+     "members": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "minItems": 1
+     },
+     "spectra": {"type": "integer", "minimum": 1},
+     "from": {"$ref": "#/$defs/from"},
+     "licence": {"$ref": "#/$defs/licence"}
+    }
+   },
+   "x-share": "never",
+   "description": "Matches with computed spectra of a private library."
+  },
+  "occurrence": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["organisms", "sample_types", "chromatography", "makers", "instruments", "energies", "from", "licence"],
+   "properties": {
+    "organisms": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "studies"],
+      "properties": {
+       "name": {"type": "string", "minLength": 1},
+       "studies": {"type": "integer", "minimum": 1}
+      }
+     }
+    },
+    "sample_types": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "studies"],
+      "properties": {
+       "name": {"type": "string", "minLength": 1},
+       "studies": {"type": "integer", "minimum": 1}
+      }
+     }
+    },
+    "chromatography": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "studies"],
+      "properties": {
+       "name": {"type": "string", "minLength": 1},
+       "studies": {"type": "integer", "minimum": 1}
+      }
+     }
+    },
+    "makers": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "studies"],
+      "properties": {
+       "name": {"type": "string", "minLength": 1},
+       "studies": {"type": "integer", "minimum": 1}
+      }
+     }
+    },
+    "instruments": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "studies"],
+      "properties": {
+       "name": {"type": "string", "minLength": 1},
+       "studies": {"type": "integer", "minimum": 1}
+      }
+     }
+    },
+    "energies": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "spectra", "studies"],
+      "properties": {
+       "name": {"type": "string", "minLength": 1},
+       "spectra": {"type": "integer", "minimum": 1},
+       "studies": {"type": "integer", "minimum": 1}
+      }
+     }
+    },
+    "from": {"$ref": "#/$defs/from"},
+    "licence": {"$ref": "#/$defs/licence"}
+   }
+  },
+  "blank": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["status", "members_tested", "members_at_blank_level", "members", "from", "licence"],
+   "properties": {
+    "status": {
+     "enum": ["not tested", "above blank", "at blank level", "mixed"]
+    },
+    "members_tested": {"type": "integer", "minimum": 0},
+    "members_at_blank_level": {"type": "integer", "minimum": 0},
+    "members": {"type": "integer", "minimum": 1},
+    "from": {"$ref": "#/$defs/from"},
+    "licence": {"$ref": "#/$defs/licence"}
+   }
+  },
+  "series_step": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "rank",
+    "points",
+    "band",
+    "strict",
+    "wide",
+    "blank_status",
+    "false_share",
+    "false_share_low",
+    "false_share_high",
+    "nearest_class",
+    "nearest_share",
+    "nearest_score",
+    "from",
+    "licence"
+   ],
+   "properties": {
+    "rank": {"type": "integer", "minimum": 0},
+    "points": {"type": "integer", "minimum": 0},
+    "band": {"type": "string", "minLength": 1},
+    "strict": {"type": "boolean"},
+    "wide": {"type": "boolean"},
+    "blank_status": {"type": "string", "minLength": 1},
+    "false_share": {
+     "type": ["number", "null"]
+    },
+    "false_share_low": {
+     "type": ["number", "null"]
+    },
+    "false_share_high": {
+     "type": ["number", "null"]
+    },
+    "nearest_class": {
+     "type": ["string", "null"]
+    },
+    "nearest_share": {
+     "type": ["number", "null"]
+    },
+    "nearest_score": {
+     "type": ["number", "null"]
+    },
+    "from": {"$ref": "#/$defs/from"},
+    "licence": {"$ref": "#/$defs/licence"}
+   },
+   "x-share": "never",
+   "description": "Results of tools/lipid_series: rank, false share of the band, nearest class. They rest in part on names of a private library."
+  }
+ },
+ "$defs": {
+  "from": {
+   "type": "array",
+   "items": {
+    "type": "string",
+    "pattern": "^(S|R|L)[0-9]+$"
+   },
+   "minItems": 1,
+   "uniqueItems": true
+  },
+  "licence": {
+   "enum": ["open", "citation", "terms", "nc_nd", "unknown", "private"]
+  },
+  "series": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "id",
+    "polarity",
+    "compositions",
+    "carbon_numbers",
+    "members",
+    "constant",
+    "whole",
+    "one_chain",
+    "one_chain_by_chance",
+    "chain_ions",
+    "ion_form",
+    "retention",
+    "from",
+    "licence"
+   ],
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^s[0-9]+$"
+    },
+    "polarity": {
+     "enum": [1, -1]
+    },
+    "compositions": {"type": "integer", "minimum": 1},
+    "carbon_numbers": {"type": "integer", "minimum": 1},
+    "members": {
+     "type": "array",
+     "items": {"$ref": "#/$defs/member"},
+     "minItems": 1
+    },
+    "constant": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "id",
+       "mz",
+       "mz_low",
+       "mz_high",
+       "members",
+       "share_of_members",
+       "intensity",
+       "formulas",
+       "chains",
+       "from",
+       "licence"
+      ],
+      "properties": {
+       "id": {"type": "string", "minLength": 1},
+       "mz": {"type": "number"},
+       "mz_low": {"type": "number"},
+       "mz_high": {"type": "number"},
+       "members": {
+        "type": "array",
+        "items": {"type": "string", "minLength": 1},
+        "minItems": 1
+       },
+       "share_of_members": {"type": "number", "minimum": 0, "maximum": 1},
+       "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+       "formulas": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tolerance_mda", "count", "complete", "list"],
+        "properties": {
+         "tolerance_mda": {"type": "number"},
+         "count": {"type": "integer", "minimum": 0},
+         "complete": {"type": "boolean"},
+         "list": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "additionalProperties": false,
+           "required": ["formula", "error_mda", "dbe"],
+           "properties": {
+            "formula": {
+             "type": "string",
+             "pattern": "^([A-Z][a-z]?\\d*)+$"
+            },
+            "error_mda": {"type": "number"},
+            "dbe": {"type": "number"}
+           }
+          }
+         }
+        },
+        "description": "Every formula whose mass fits within the tolerance, sorted by formula. None is chosen. list is cut when complete is false; count is always the full number."
+       },
+       "chains": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": ["type", "chain", "error_mda"],
+         "properties": {
+          "type": {
+           "type": "string",
+           "enum": [
+            "acylium",
+            "acyl glycerol",
+            "loss of fatty acid",
+            "loss of ketene",
+            "loss of fatty acid + NH3",
+            "sphingoid base - 2 H2O",
+            "carboxylate"
+           ]
+          },
+          "chain": {"type": "string", "pattern": "^\\d+:\\d+(;O2)?$"},
+          "error_mda": {"type": "number"}
+         }
+        },
+        "description": "Every fatty chain whose ion or loss has this mass. None is chosen."
+       },
+       "from": {"$ref": "#/$defs/from"},
+       "licence": {"$ref": "#/$defs/licence"}
+      }
+     },
+     "description": "Ions with the same m/z in at least 60 % of the members. An observation, not a head group: a chain that the members share is constant too."
+    },
+    "whole": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "id",
+       "loss",
+       "loss_low",
+       "loss_high",
+       "members",
+       "share_of_members",
+       "intensity",
+       "formulas",
+       "small_loss",
+       "chains",
+       "from",
+       "licence"
+      ],
+      "properties": {
+       "id": {"type": "string", "minLength": 1},
+       "loss": {"type": "number"},
+       "loss_low": {"type": "number"},
+       "loss_high": {"type": "number"},
+       "members": {
+        "type": "array",
+        "items": {"type": "string", "minLength": 1},
+        "minItems": 1
+       },
+       "share_of_members": {"type": "number", "minimum": 0, "maximum": 1},
+       "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+       "formulas": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tolerance_mda", "count", "complete", "list"],
+        "properties": {
+         "tolerance_mda": {"type": "number"},
+         "count": {"type": "integer", "minimum": 0},
+         "complete": {"type": "boolean"},
+         "list": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "additionalProperties": false,
+           "required": ["formula", "error_mda", "dbe"],
+           "properties": {
+            "formula": {
+             "type": "string",
+             "pattern": "^([A-Z][a-z]?\\d*)+$"
+            },
+            "error_mda": {"type": "number"},
+            "dbe": {"type": "number"}
+           }
+          }
+         }
+        },
+        "description": "Every formula whose mass fits within the tolerance, sorted by formula. None is chosen. list is cut when complete is false; count is always the full number."
+       },
+       "small_loss": {
+        "type": "array",
+        "items": {"type": "string", "minLength": 1}
+       },
+       "chains": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": ["type", "chain", "error_mda"],
+         "properties": {
+          "type": {
+           "type": "string",
+           "enum": [
+            "acylium",
+            "acyl glycerol",
+            "loss of fatty acid",
+            "loss of ketene",
+            "loss of fatty acid + NH3",
+            "sphingoid base - 2 H2O",
+            "carboxylate"
+           ]
+          },
+          "chain": {"type": "string", "pattern": "^\\d+:\\d+(;O2)?$"},
+          "error_mda": {"type": "number"}
+         }
+        },
+        "description": "Every fatty chain whose ion or loss has this mass. None is chosen."
+       },
+       "from": {"$ref": "#/$defs/from"},
+       "licence": {"$ref": "#/$defs/licence"}
+      }
+     },
+     "description": "Ions that move with the whole lipid: the same loss in at least 60 % of the members. small_loss: losses that most compounds show and that say nothing about the class."
+    },
+    "one_chain": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "id",
+       "members",
+       "share_of_members",
+       "intensity",
+       "positions",
+       "chain_types",
+       "from",
+       "licence"
+      ],
+      "properties": {
+       "id": {"type": "string", "minLength": 1},
+       "members": {
+        "type": "array",
+        "items": {"type": "string", "minLength": 1},
+        "minItems": 1
+       },
+       "share_of_members": {"type": "number", "minimum": 0, "maximum": 1},
+       "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+       "positions": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": ["c", "db", "mz", "intensity", "members", "constant_too", "chains"],
+         "properties": {
+          "c": {"type": "integer"},
+          "db": {"type": "integer"},
+          "mz": {"type": "number"},
+          "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+          "members": {
+           "type": "array",
+           "items": {"type": "string", "minLength": 1},
+           "minItems": 1
+          },
+          "constant_too": {
+           "type": "array",
+           "items": {"type": "string", "minLength": 1}
+          },
+          "chains": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "chain", "error_mda"],
+            "properties": {
+             "type": {
+              "type": "string",
+              "enum": [
+               "acylium",
+               "acyl glycerol",
+               "loss of fatty acid",
+               "loss of ketene",
+               "loss of fatty acid + NH3",
+               "sphingoid base - 2 H2O",
+               "carboxylate"
+              ]
+             },
+             "chain": {"type": "string", "pattern": "^\\d+:\\d+(;O2)?$"},
+             "error_mda": {"type": "number"}
+            }
+           },
+           "description": "Every fatty chain whose ion or loss has this mass. None is chosen."
+          }
+         }
+        },
+        "minItems": 2
+       },
+       "chain_types": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": ["type", "share_of_ions"],
+         "properties": {
+          "type": {"type": "string", "minLength": 1},
+          "share_of_ions": {"type": "number", "minimum": 0, "maximum": 1}
+         }
+        }
+       },
+       "from": {"$ref": "#/$defs/from"},
+       "licence": {"$ref": "#/$defs/licence"}
+      }
+     },
+     "description": "Ions on one lattice of CH2 and H2 that move, but not with the whole lipid. c and db count from the lightest position. chain_types: types of chain ions that explain at least half of the ions."
+    },
+    "one_chain_by_chance": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["tracks", "tracks_highest"],
+     "properties": {
+      "tracks": {"type": "number"},
+      "tracks_highest": {"type": "integer", "minimum": 0}
+     },
+     "description": "Number of such tracks when the steps of the lattice are displaced: mean and highest."
+    },
+    "chain_ions": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["share_of_members", "by_chance", "by_chance_highest", "ions", "from", "licence"],
+     "properties": {
+      "share_of_members": {"type": "number", "minimum": 0, "maximum": 1},
+      "by_chance": {"type": "number", "minimum": 0, "maximum": 1},
+      "by_chance_highest": {"type": "number", "minimum": 0, "maximum": 1},
+      "ions": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["member", "mz", "loss", "intensity", "candidates"],
+        "properties": {
+         "member": {"type": "string", "minLength": 1},
+         "mz": {"type": "number"},
+         "loss": {"type": "number"},
+         "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+         "candidates": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "additionalProperties": false,
+           "required": ["type", "chain", "error_mda"],
+           "properties": {
+            "type": {
+             "type": "string",
+             "enum": [
+              "acylium",
+              "acyl glycerol",
+              "loss of fatty acid",
+              "loss of ketene",
+              "loss of fatty acid + NH3",
+              "sphingoid base - 2 H2O",
+              "carboxylate"
+             ]
+            },
+            "chain": {"type": "string", "pattern": "^\\d+:\\d+(;O2)?$"},
+            "error_mda": {"type": "number"}
+           }
+          },
+          "description": "Every fatty chain whose ion or loss has this mass. None is chosen."
+         }
+        }
+       }
+      },
+      "from": {"$ref": "#/$defs/from"},
+      "licence": {"$ref": "#/$defs/licence"}
+     },
+     "description": "Ions from 5 % whose mass or loss fits a fatty chain. by_chance: the same count at displaced masses."
+    },
+    "ion_form": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "spectra",
+      "spectra_with_a_partner_test",
+      "partners",
+      "forms_by_number_of_partners",
+      "given_by_msdial",
+      "from",
+      "licence"
+     ],
+     "properties": {
+      "spectra": {"type": "integer", "minimum": 1},
+      "spectra_with_a_partner_test": {"type": "integer", "minimum": 0},
+      "partners": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["difference", "members", "runs", "members_by_chance", "this_and_partner"],
+        "properties": {
+         "difference": {"type": "number"},
+         "members": {"type": "integer", "minimum": 1},
+         "runs": {"type": "integer", "minimum": 1},
+         "members_by_chance": {"type": "number"},
+         "this_and_partner": {
+          "type": "array",
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "string",
+            "pattern": "^\\[\\d*M[^\\]]*\\]\\d*[+-]$"
+           },
+           "minItems": 2,
+           "maxItems": 2
+          },
+          "minItems": 1
+         }
+        }
+       }
+      },
+      "forms_by_number_of_partners": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["form", "partners"],
+        "properties": {
+         "form": {
+          "type": "string",
+          "pattern": "^\\[\\d*M[^\\]]*\\]\\d*[+-]$"
+         },
+         "partners": {"type": "integer", "minimum": 1}
+        }
+       }
+      },
+      "given_by_msdial": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["form", "spectra"],
+        "properties": {
+         "form": {"type": "string", "minLength": 1},
+         "spectra": {"type": "integer", "minimum": 1}
+        }
+       }
+      },
+      "from": {"$ref": "#/$defs/from"},
+      "licence": {"$ref": "#/$defs/licence"}
+     },
+     "description": "partners: co-eluting ions at the mass difference of two ion forms (this minus partner) with the same height profile. given_by_msdial: the ion form of the spectra without any name; [M+H]+ and [M-H]- are also written when nothing is known."
+    },
+    "retention": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["runs", "runs_left_out_hilic", "from", "licence"],
+     "properties": {
+      "runs": {"type": "integer", "minimum": 0},
+      "runs_left_out_hilic": {"type": "integer", "minimum": 0},
+      "minutes_per_carbon": {
+       "anyOf": [
+        {"type": "null"},
+        {
+         "type": "object",
+         "additionalProperties": false,
+         "required": ["median", "low", "high", "runs"],
+         "properties": {
+          "median": {"type": "number"},
+          "low": {"type": "number"},
+          "high": {"type": "number"},
+          "runs": {"type": "integer", "minimum": 1}
+         }
+        }
+       ]
+      },
+      "minutes_per_double_bond": {
+       "anyOf": [
+        {"type": "null"},
+        {
+         "type": "object",
+         "additionalProperties": false,
+         "required": ["median", "low", "high", "runs"],
+         "properties": {
+          "median": {"type": "number"},
+          "low": {"type": "number"},
+          "high": {"type": "number"},
+          "runs": {"type": "integer", "minimum": 1}
+         }
+        }
+       ]
+      },
+      "carbons_per_double_bond": {
+       "anyOf": [
+        {"type": "null"},
+        {
+         "type": "object",
+         "additionalProperties": false,
+         "required": ["median", "low", "high", "runs"],
+         "properties": {
+          "median": {"type": "number"},
+          "low": {"type": "number"},
+          "high": {"type": "number"},
+          "runs": {"type": "integer", "minimum": 1}
+         }
+        }
+       ]
+      },
+      "r2": {
+       "anyOf": [
+        {"type": "null"},
+        {
+         "type": "object",
+         "additionalProperties": false,
+         "required": ["median", "low", "high", "runs"],
+         "properties": {
+          "median": {"type": "number"},
+          "low": {"type": "number"},
+          "high": {"type": "number"},
+          "runs": {"type": "integer", "minimum": 1}
+         }
+        }
+       ]
+      },
+      "runs_where_longer_is_later": {"type": "integer", "minimum": 0},
+      "runs_where_unsaturated_is_earlier": {"type": "integer", "minimum": 0},
+      "example": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["source", "intercept", "per_carbon", "per_double_bond", "r2", "points"],
+       "properties": {
+        "source": {
+         "type": "string",
+         "pattern": "^S[0-9]+$"
+        },
+        "intercept": {"type": "number"},
+        "per_carbon": {"type": "number"},
+        "per_double_bond": {
+         "type": ["number", "null"]
+        },
+        "r2": {
+         "type": ["number", "null"]
+        },
+        "points": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["member", "c", "db", "rt"],
+          "properties": {
+           "member": {"type": "string", "minLength": 1},
+           "c": {"type": "integer"},
+           "db": {"type": "integer"},
+           "rt": {"type": "number"}
+          }
+         }
+        }
+       }
+      },
+      "from": {"$ref": "#/$defs/from"},
+      "licence": {"$ref": "#/$defs/licence"}
+     },
+     "description": "RT = a + b c + d db in each run with at least 4 members; median, lowest and highest value over the runs."
+    },
+    "from": {"$ref": "#/$defs/from"},
+    "licence": {"$ref": "#/$defs/licence"}
+   }
+  },
+  "member": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "id",
+    "c",
+    "db",
+    "precursor_mz",
+    "precursor_mz_low",
+    "precursor_mz_high",
+    "accuracy",
+    "spectra",
+    "studies",
+    "rt_median",
+    "rt_low",
+    "rt_high",
+    "isotopes",
+    "charge",
+    "blank",
+    "ms2",
+    "from",
+    "licence"
+   ],
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^s[0-9]+m[0-9]+$"
+    },
+    "c": {"type": "integer"},
+    "db": {"type": "integer"},
+    "precursor_mz": {"type": "number"},
+    "precursor_mz_low": {"type": "number"},
+    "precursor_mz_high": {"type": "number"},
+    "accuracy": {
+     "enum": ["Orbitrap", "TOF"]
+    },
+    "spectra": {"type": "integer", "minimum": 1},
+    "studies": {"type": "integer", "minimum": 1},
+    "rt_median": {
+     "type": ["number", "null"]
+    },
+    "rt_low": {
+     "type": ["number", "null"]
+    },
+    "rt_high": {
+     "type": ["number", "null"]
+    },
+    "isotopes": {
+     "anyOf": [
+      {"type": "null"},
+      {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["m1", "m2", "spectra", "carbons_from_m1"],
+       "properties": {
+        "m1": {
+         "type": ["number", "null"]
+        },
+        "m2": {
+         "type": ["number", "null"]
+        },
+        "spectra": {"type": "integer", "minimum": 1},
+        "carbons_from_m1": {
+         "type": ["number", "null"]
+        }
+       }
+      }
+     ]
+    },
+    "charge": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["spectra", "spectra_with_a_sign_of_more_than_one"],
+     "properties": {
+      "spectra": {"type": "integer", "minimum": 1},
+      "spectra_with_a_sign_of_more_than_one": {"type": "integer", "minimum": 0}
+     }
+    },
+    "blank": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["status", "spectra", "median_ratio", "share_at_blank_level"],
+     "properties": {
+      "status": {
+       "enum": ["not tested", "above blank", "at blank level"]
+      },
+      "spectra": {"type": "integer", "minimum": 0},
+      "median_ratio": {
+       "type": ["number", "null"]
+      },
+      "share_at_blank_level": {
+       "type": ["number", "null"]
+      }
+     }
+    },
+    "ms2": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["spectra_used", "acquisition", "precursor_left", "ions"],
+     "properties": {
+      "spectra_used": {"type": "integer", "minimum": 1},
+      "acquisition": {
+       "enum": ["data dependent", "data independent", "both"]
+      },
+      "precursor_left": {"type": "number"},
+      "ions": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "mz",
+         "mz_low",
+         "mz_high",
+         "loss",
+         "intensity",
+         "intensity_low",
+         "intensity_high",
+         "share",
+         "studies"
+        ],
+        "properties": {
+         "mz": {"type": "number"},
+         "mz_low": {"type": "number"},
+         "mz_high": {"type": "number"},
+         "loss": {"type": "number"},
+         "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+         "intensity_low": {"type": "number", "minimum": 0, "maximum": 1},
+         "intensity_high": {"type": "number", "minimum": 0, "maximum": 1},
+         "share": {"type": "number", "minimum": 0, "maximum": 1},
+         "studies": {"type": "integer", "minimum": 1},
+         "track": {"type": "string", "minLength": 1}
+        }
+       }
+      }
+     }
+    },
+    "links": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit_key", "alignment_id", "node"],
+      "properties": {
+       "unit_key": {"type": "string", "minLength": 1},
+       "alignment_id": {"type": "integer", "minimum": 0},
+       "node": {"type": "integer", "minimum": 0}
+      }
+     },
+     "minItems": 1,
+     "x-share": "never",
+     "description": "Way back to the run and the alignment ID."
+    },
+    "from": {"$ref": "#/$defs/from"},
+    "licence": {"$ref": "#/$defs/licence"}
+   },
+   "description": "One composition. c and db: carbon atoms and double bonds more than the lightest member; the absolute numbers are not known."
+  }
+ }
+}
