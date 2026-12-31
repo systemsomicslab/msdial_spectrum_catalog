@@ -118,6 +118,21 @@ class Verifier(Verified):
             if test != "form":
                 self.assertIn(test, v["failed"], change.__name__)
 
+    def test_more_kinds_of_chain_ions_do_not_harm(self):
+        r = ions.Reading(self.right["proposal"], self.right["proposal"]["series"][0], self.pack["series"][0])
+        a, b = [[dict(id=n + c, kind="ion", fixed=F(f), chains=["R" + c]) for c in "12"] for n, f in (("A", "O2"), ("B", "C3H4O3"))]
+
+        def ask(shares, displaced):
+            """shares: of the members, by the letters of the ions that are asked together."""
+            with mock.patch.object(ions, "composition_share", lambda r, q, d=0.0: (displaced if d else shares)["".join(sorted({i["id"][0] for i in q}))]):
+                return verify.chain_share(r, a + b)
+        ok, row = ask(dict(AB=1.0, A=0.9, B=1.0), dict(AB=0.6, A=0.2, B=0.7))          # together they fit by chance too, one kind alone does not
+        self.assertEqual((ok, row["ions"], row["explained"], round(row["by_chance"], 6)), (True, ["A1", "A2"], 0.9, 0.2))
+        ok, row = ask(dict(AB=1.0, A=0.9, B=1.0), dict(AB=0.4, A=0.2, B=0.7))
+        self.assertEqual((ok, row["ions"]), (True, ["A1", "A2", "B1", "B2"]))
+        ok, row = ask(dict(AB=1.0, A=0.4, B=1.0), dict(AB=0.6, A=0.0, B=0.7))          # no kind explains half of the members better than chance
+        self.assertEqual((ok, row["ions"], round(row["by_chance"], 6)), (False, ["A1", "A2", "B1", "B2"], 0.6))
+
     def test_an_ion_that_the_structure_cannot_give(self):
         v = self.changed(lambda x: next(d for d in x["diagnostic"] if d["kind"] == "ion").update(fixed=F("C2H8N4O2S")))          # 3 mDa from the head ion, another formula
         self.assertIn("diagnostic ions", v["failed"])

@@ -164,7 +164,7 @@ With every pass, every "one telling ion" and every series whose masses are off, 
 | isotopes | measured M+1 against the calculated one | 0.8 to 1.2 |
 | 13C2 for H2 | members are no M+2 peaks of other ions. Two 13C and H2 differ by 9 mDa, which is within the limits of a time of flight instrument from m/z 600 on | at most 10 % of the members look like one; from 40 % on it fails; between them it is not testable |
 | diagnostic ions | see below | at least 2 count, none is wrong |
-| chain ions | the chains seen in the ions add up to the composition | half of the members, and at displaced masses at most half as often |
+| chain ions | the chains seen in the ions add up to the composition. Asked of all stated ions together and of each kind alone; one of them must fit | half of the members, and at displaced masses at most half as often |
 | absent ions | ions that must be absent are absent | at most 10 % of the members |
 | contradictions | main ions that the structure cannot give; ions of another known class among them | at most 40 % of the intensity |
 | decoy | the same proposal with all fragment masses displaced | fewer than 2 diagnostic ions, at each of 6 displacements; none when the answer rests on one ion |
@@ -205,7 +205,7 @@ All limits stand at the head of `verify.py`. They come from theory where theory 
 - **Prompt.** `prompts/propose.v3.md` is used; earlier versions are kept beside it. It says what the fields mean, what counts as evidence, the traps (isobars, ion forms, ethers, mixtures, chance families), the three outcomes and the form of the answer. It says that an abstention is a good answer, and that the formula of the precursor is no evidence. The class of its example is not in the table of textbook classes, and no class is named with its ions.
 - **Isolation.** No tools, no MCP servers, no settings, no memory, no skills, no saved session, an empty new folder, and an environment without variables that change the account or the address. The program reports at its start what the model has; if a tool, a server, a skill or a command is named, if a key was used, or if another model answers, the answer is thrown away and the run ends.
   The program adds a short note of its own that cannot be switched off: folder, operating system, date, name of the model, and the mail address of the account.
-- **Guard.** Before every call the guard reads the pack again. Only the form `shareable:nc_nd` without rule names and without mass shifts is sent. Packs of the locked part of a blind set are refused by folder and by id; `--locked` works only after `blind.py open`.
+- **Guard.** Before every call the guard reads the pack again. Only the form `shareable:nc_nd` without rule names and without mass shifts is sent. Packs of the locked part of a blind set are refused by folder and by id. The id is known only when the set is named, so one of `--set` and `--no-set` must be given; `--locked` works only after `blind.py open`.
 - **From the answer to a proposal.** The model writes class, chains, structure, ion form, ions, alternatives and confidence. The program adds ids, checksum and the sum formula of the structure. When the stated carbon atoms and double bonds miss the m/z of the member, they are set by arithmetic, and this is noted. Nothing else is repaired, and there is no second question: a wrong form counts as wrong.
 - **Record.** For each call: model as returned, version of the program, effort, checksums of prompt, pack and text, tokens, time, share of the weekly plan, raw answer. A ledger over all runs holds the budget (`--most-calls`). At the limit of the plan the run ends.
 
@@ -223,8 +223,9 @@ All limits stand at the head of `verify.py`. They come from theory where theory 
 | mixture: two classes on one lattice | abstention |
 | not lipid | abstention |
 
-- **The truth rests on measured spectra of standards**, matched to at least two members. This holds for **every** class that counts as a right answer: one member is not enough. A record of a library that is itself an annotation is no standard, and a name that the lipid rules gave is no truth. A truth from a private library allows only the local form.
-- **Mixtures** follow the same rule: each of the two classes has at least two members with a standard, and both classes lie in the part that holds their families.
+- **The truth rests on measured library spectra**, matched to at least two members. This holds for **every** class that counts as a right answer: one member is not enough. A record that says it is an annotation is not used, and a name that the lipid rules gave is no truth. A truth from a private library allows only the local form.
+- **A library name can be wrong.** Most records do not say whether a standard was measured, and a spectrum of a sample can hold a second lipid of the same mass. So when the strongest ions of a family belong to the head group of another class, a person has to look at the key before a refusal counts as an error.
+- **Mixtures** follow the same rule: each of the two classes has at least two members with such a spectrum, and both classes lie in the part that holds their families.
 - **No spectrum is in both parts**, and no class is a right answer in both. `blind.py check` asks all of this from the key.
 - **The class and its relatives are hidden**: names of neighbours, names from computed spectra, library neighbours and links are taken out of the pack.
 - **Two parts.** One third is for work on prompts. The rest is locked: `blind.py open` writes down the run it is opened for, and refuses a second time. The scorer refuses the locked part until then. After a change of the prompt a new locked part is needed.
@@ -296,7 +297,8 @@ The page is one HTML file for a person, in Japanese, one section per family. It 
 
 - No answers of a model and no scores: they are results and stay local.
 - No blind set, no background table and no spectra: they are data and stay local. The programs that made them are not here either.
-- With many ions in a pack, the chain ions of a right class can fit at displaced masses too. The more kinds of chain ions a proposal names, the sooner this happens, and the proposal fails.
+- With many ions in a pack, the chain ions of a right class can fit at displaced masses too, the sooner the more kinds are taken together. So each kind is also asked alone. When no kind is better than chance, a right answer still fails.
+- The verifier does not notice every wrong class with accidental ions. A class of other elements, with another ion form, can have formulas for the main ions within the limits and pass as "no match in the small table". This must not be read as a new class.
 - The verifier does not check literature claims, and it does not compare a proposal with a structure database.
 - Artefact families of the blind set hold no isotope peaks, dimers or in-source fragments.
 - The MS/MS masses of a run that is off are not corrected. No answer can pass in such a series.

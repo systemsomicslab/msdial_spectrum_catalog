@@ -78,7 +78,7 @@ class Proposer(checked.Verified):
 
     def run_it(self, *more, packs=None, most=10):
         a = ["--packs", *map(str, packs or [self.file]), "--studies", str(self.world / "out" / "studies.tsv"), "--forbid", str(self.world / "private.txt"), "--prompt", str(self.here / "prompt.v9.md"), "--model", MODEL,
-             "--ledger", str(self.here / "calls.tsv"), "--most-calls", str(most), "--claude", str(self.here / "claude.py"), "--out", str(self.here / "out"), *more]
+             "--ledger", str(self.here / "calls.tsv"), "--most-calls", str(most), "--claude", str(self.here / "claude.py"), "--out", str(self.here / "out"), *(() if "--set" in more else ("--no-set",)), *more]
         return base.quiet(propose.main, a)
 
 
@@ -153,6 +153,8 @@ class MayBeSent(Proposer):
             code, said = self.run_it(*more, packs=[p])
             self.assertEqual(code, 2, (p, more))
             self.assertIn("locked", said)
+        with mock.patch.object(sys, "stderr"), self.assertRaises(SystemExit):          # a copy of a locked pack elsewhere would not be noticed: the set must be named
+            propose.main(["--packs", str(renamed), "--studies", "s", "--ledger", "l", "--most-calls", "1", "--out", "o"])
         self.assertEqual(self.seen(), [])
         files.write_text(files.json_text(dict(run="test")), str(top / "opened.json"))
         self.assertEqual(self.run_it("--set", str(top), packs=[inside])[0], 2)                # opened, but not asked for

@@ -223,6 +223,22 @@ def diagnostic_test(x, by, pieces, background):
     return _t("pass", f"{n} diagnostic ions count", counting=n, ions=rows)
 
 
+def chain_share(r, own):
+    """How many members do these chain ions explain, and how many at displaced masses? Asked of all of them together, and of each kind (one formula, for all chains) alone: the more kinds are
+    taken together, the more often chance fits as well, and a right answer must not fail because it names more of them. (fits, numbers) of all together when they fit, else of the best kind that does."""
+    kinds = {}
+    for i in own:
+        kinds.setdefault((i["kind"], tuple(sorted(i["fixed"].items())), len(i["chains"])), []).append(i)
+    rows = []
+    for q in [own, *(kinds.values() if len(kinds) > 1 else ())]:
+        true, chance = I.composition_share(r, q), [I.composition_share(r, q, d) for d in I.DISPLACED]
+        mean = float(np.mean(chance))
+        rows.append((true >= CHAIN_SHARE and mean <= CHANCE * true, dict(series=r.series["id"], explained=true, by_chance=mean, by_chance_highest=max(chance), ions=[i["id"] for i in q])))
+        if rows[0][0]:
+            break
+    return max(rows[1:], key=lambda q: q[1]["explained"] - q[1]["by_chance"] if q[0] else -1.0) if any(q[0] for q in rows[1:]) else rows[0]
+
+
 def chain_test(x, readings, pieces):
     """Do the chain ions explain the composition, and do they come from the structure? Asked of the series that has chain ions; needed for a molecular species and for ethers."""
     if not x["chain_ions"]:
@@ -239,10 +255,8 @@ def chain_test(x, readings, pieces):
         if own and shifted(r):
             unsure = True
         elif own:
-            true = I.composition_share(r, own)
-            chance = [I.composition_share(r, own, d) for d in I.DISPLACED]
-            numbers.append(dict(series=r.series["id"], explained=true, by_chance=float(np.mean(chance)), by_chance_highest=max(chance)))
-            ok = true >= CHAIN_SHARE and np.mean(chance) <= CHANCE * true
+            ok, row = chain_share(r, own)
+            numbers.append(row)
             best = bool(best) or ok
     for c in x["chains"]:
         if c["type"] in P.ETHER:

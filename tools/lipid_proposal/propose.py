@@ -1,6 +1,6 @@
 """Asks a language model for a class proposal, one evidence pack per call. The only program of this tool that starts another one that reaches a service.
 
-  python tools/lipid_proposal/propose.py --packs PACK.json ... --set SET --studies studies.tsv --forbid private_names.txt --out OUT --ledger calls.tsv --most-calls 150
+  python tools/lipid_proposal/propose.py --packs PACK.json ... (--set SET | --no-set) --studies studies.tsv --forbid private_names.txt --out OUT --ledger calls.tsv --most-calls 150
          [--prompt prompts/propose.v3.md] [--model claude-opus-5-6] [--effort high] [--repeats 1] [--first 1] [--at-once 4] [--claude PATH] [--dry] [--locked]
 
 It calls the command line program `claude` in its print mode, under the sign-in of the person who runs it. No key is read; variables of the environment that could change the account, the address
@@ -12,7 +12,8 @@ signed-in account; this cannot be switched off. Each call reports what it was gi
 model answers, the answer is thrown away and the run stops.
 
 Before every single call the guard (guard.py) reads the pack again. Refused are: every pack that is not of the form shareable:nc_nd without names given by lipid rules and without the mass
-shift of the runs, and every pack of the locked part of a blind set, by its folder and by its id. --locked lifts the last point; then the part must have been opened (blind.py open).
+shift of the runs, and every pack of the locked part of a blind set, by its folder and by its id. A copy of a locked pack in another folder is known by its id only, so the set must be named;
+--no-set says that there is none. --locked lifts the last point; then the part must have been opened (blind.py open).
 
 The answer of the model is short JSON. `complete` makes the proposal file of it: ids, checksum, the sum formula of the structure. When the stated number of carbon atoms and double bonds does not give the m/z
 of the member, the program looks for the one that does; this is arithmetic, and it is written down (`notes`). Nothing else is changed. A text that is no JSON is written as it is and counts as no answer.
@@ -320,7 +321,9 @@ def write_runs(out):
 def main(argv=None):
     q = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     q.add_argument("--packs", nargs="+", required=True)
-    q.add_argument("--set", help="folder of a blind set: packs of its locked part are refused wherever they lie")
+    s = q.add_mutually_exclusive_group(required=True)
+    s.add_argument("--set", help="folder of a blind set: packs of its locked part are refused wherever they lie")
+    s.add_argument("--no-set", action="store_true", help="there is no blind set on this machine")
     q.add_argument("--studies", required=True)
     q.add_argument("--forbid", nargs="*", default=[])
     q.add_argument("--prompt", default=os.path.join(HERE, "prompts", "propose.v3.md"))
