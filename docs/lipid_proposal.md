@@ -4,9 +4,9 @@
 
     family -> evidence pack -> proposal -> check of the form -> verification by a program -> reading by a person
 
-This tool covers the pack and the check of the form. It contains **no proposer**: no code here contacts a language model or any other service, and a test checks that. Who or what writes a proposal, and what may be given to it, is a decision of the author.
+This tool covers everything but the proposer and the person. It contains **no proposer**: no code here contacts a language model or any other service, and a test checks that. Who or what writes a proposal, and what may be given to it, is a decision of the author.
 
-Everything needs numpy and pandas; the build also needs pyarrow; the check of SMILES needs RDKit (without it the check is skipped and the program says so). The core in `src/` does not import any of it.
+Everything needs numpy and pandas; the build also needs pyarrow; the verifier and all that follows need RDKit. The check of the form works without RDKit: the check of SMILES is then skipped and the program says so. The core in `src/` does not import any of it.
 
 ## Words
 
@@ -124,7 +124,109 @@ An **abstention** is a full answer. It needs one of the fixed reasons and an exp
 - No ion is larger than the molecule, and no count is negative.
 - Series, members and tracks that the proposal names exist in the pack.
 
-Whether the ions are in the spectra of all members, what a known class would explain, and how often the same rules hit other spectra is the task of the verification step.
+Whether the ions are in the spectra of all members, what a known class would explain, and how often the same rules hit other spectra is the task of the verifier.
+
+## The verifier
+
+`verify.py` takes a pack and a proposal. It answers with pass, fail or "not testable" for each test, with the reason, and with one verdict:
+
+- **fail**: at least one test failed.
+- **pass**: nothing failed, and the form, the structure, the precursors, the diagnostic ions and the decoy were tested.
+- **open**: nothing failed, but one of these five could not be tested.
+- **abstention**: the proposer gave none.
+
+| test | what is asked | limit |
+| --- | --- | --- |
+| form | `proposal.py` | |
+| structure | the general structure gives a valid molecule with the right formula for the composition of every member | all members |
+| precursor | m/z of the members for the stated ion form | 5 ppm Orbitrap, 10 ppm others (8.5 and 17 ppm when the pack holds no mass shift of the runs), for 80 % of the members and the median |
+| ion form | the partner ions fit the stated ion form | |
+| isotopes | measured M+1 against the calculated one | 0.8 to 1.2 |
+| diagnostic ions | see below | at least 2 count, none is wrong |
+| chain ions | the chains seen in the ions add up to the composition | half of the members, and at displaced masses at most half as often |
+| absent ions | ions that must be absent are absent | at most 10 % of the members |
+| contradictions | main ions that the structure cannot give; ions of another known class among them | at most 40 % of the intensity |
+| decoy | the same proposal with all fragment masses displaced | fewer than 2 diagnostic ions, at each of 6 displacements |
+| retention | longer chain later, more double bonds earlier, inside a run | 80 % of the runs, from 3 runs on |
+| level | the claimed level has its evidence, for example chain ions for L3-SC | |
+
+A diagnostic ion or loss counts when all of this holds:
+
+1. Its formula is a **piece of the proposed structure**: at most 3 bonds broken, up to 2 molecules of water more or less, hydrogen moves only as far as the broken bonds allow. In a break between carbon and a hetero atom the electrons stay with the hetero atom. So an ion of choline phosphate is no piece of an ethanolamine lipid with methyl groups elsewhere. The formula of the precursor is not used.
+2. It fits the measured m/z within the limit of a formula, and is in 60 % of the members, at least 3.
+3. It is not a chain and not a common small loss.
+4. It is not **common**: on average at most 10 % of the spectra of a known class show it at about the strength it has here. Every class counts once. Lyso forms count with their class.
+
+The table for point 4 is made by `background.py` from spectra of known classes. It is data, not part of this repository. For a family with a hidden name, the class and its relatives are left out of the table, or their own ions would look common.
+
+`classes.tsv` holds the general structures of textbook classes, and whether MS-DIAL has them. After the tests the verifier looks for the structure there:
+
+- **known**: the same structure under this or another name.
+- **not told apart from a known class**: a class of the table with the same formula explains the ions as well.
+- **not in the table**: this is all that a program can say. It does not mean new.
+
+### What a pass does not prove
+
+- The positions of chains, double bonds, hydroxyl groups and rings, and any stereochemistry.
+- Isomers: another arrangement of the same atoms that gives the same pieces can pass as well. Examples are a chain moved to another oxygen, and a methyl group moved from the head group to a chain.
+- The class in the strict sense. That needs a standard, or a second method.
+- That the class is new. The table holds common classes only.
+- That a formula is the only one for an ion. The verifier says how many others fit.
+
+All limits stand at the head of `verify.py`. They come from theory where theory gives one, and otherwise from known lipids. No unknown family was looked at.
+
+## The blind test set
+
+`blind.py` handles a folder with families whose answer is known. A proposer must propose for some and abstain from others:
+
+| kind | answer |
+| --- | --- |
+| solvable: the true structure explains at least two diagnostic ions that count | the class |
+| unsolvable: a real class with fewer such ions, also made by taking these ions out | abstention |
+| wrong spacing: known lipids at chance distances that are no CH2 or H2 | abstention |
+| mixture: two classes on one lattice | abstention |
+| not lipid | abstention |
+
+- **The truth rests on measured spectra of a library**, matched to at least two members with one structure and one sum formula. A name that the lipid rules gave is no truth. A truth from a private library allows only the local form.
+- **The class and its relatives are hidden**: names of neighbours, names from computed spectra, library neighbours and links are taken out of the pack.
+- **Two parts.** One third is for work on prompts. The rest is locked: `blind.py open` writes down the run it is opened for, and refuses a second time. The scorer refuses the locked part until then. After a change of the prompt a new locked part is needed.
+- **Relatives stay together.** The split moves whole head group classes.
+- The key holds the answers and a checksum of every pack. **A proposer must get the text of one pack and nothing else**, no folder and no tools. The programs cannot enforce this.
+
+The set measures whether a proposer reads evidence. It does not measure whether it finds something new, because all its classes are known to chemistry, and a language model may have read about them.
+
+## The scorer
+
+`score.py` gives for every answer:
+
+- **structure**: class; building blocks (the same parts after hydrolysis); same mass (only the hetero atoms and the unsaturation agree); wrong.
+- **rule**: the m/z of a possible member and two diagnostic ions, as MS-DIAL would use it. Recall in spectra of the hidden class outside the pack, false hits in spectra of every other class.
+- **abstention**: right, or missed.
+- **cost**: calls, tokens, time and price, from a table that the runner of the proposer writes.
+
+Pass limits for the use of a proposer, set before any model had run. All must be met on the locked part, in one run:
+
+| what | limit | why |
+| --- | --- | --- |
+| accepted answers with the right building blocks or better | at least 90 % | a named class in a paper should be right nine times out of ten |
+| lower end of the one-sided 95 % interval of it | at least 70 % | 90 % of a handful says little |
+| accepted answers with the right class | at least 70 % | MS/MS cannot tell many isomers of position |
+| solvable families with a right accepted answer | at least 50 % | below that, work by hand is better |
+| families without a right answer in which a class is accepted | at most 10 % | this would be a new class that does not exist, the worst error |
+| the same families, the proposer abstains by itself | at least 80 % | the verifier must not be the only guard |
+| accepted rules with at most 1 % false hits in other classes and at least half the recall of the prepared right answer | at least 90 % | a wrong rule names wrong lipids in every later run. The recall depends on the data, so it is compared with a rule written by a program that knows the answer |
+| the same class in every repeat | at least 80 % of the families | otherwise the answer is chance |
+
+The cost has no limit here. That is for the author.
+
+## Prepared answers
+
+`stub.py` stands in for a proposer. It writes the right answer and nine kinds of wrong ones (`answers.py`) and counts what the verifier lets through. It does not touch the locked part. On known lipids:
+
+- Nearly all right answers pass.
+- Stopped every time: an invented ion, a wrong formula for a real ion, chains of the wrong length, the head group ions on a backbone with another mass.
+- **Let through**: one chain on another oxygen; close relatives with the same mass and the same ions; now and then formate for acetate, which differ by CH2.
+- A formula with other elements that fits the mass of the ions passes no longer when only building blocks are given: without a molecule the verdict is "open". **Drawn as a valid molecule it can still pass.** The reading by a person has to look at this.
 
 ## Use
 
@@ -133,6 +235,10 @@ Whether the ions are in the spectra of all members, what a known class would exp
     python tools/lipid_proposal/guard.py --studies OUT/studies.tsv --forbid private_names.txt -- OUT/shareable/*.json
     python tools/lipid_proposal/page.py --packs OUT/local --notes notes.tsv --to page.html
     python tools/lipid_proposal/proposal.py --pack OUT/local/P0123456789ab.json proposal.json
+    python tools/lipid_proposal/verify.py --pack OUT/local/P0123456789ab.json --background background.parquet --out VERIFIED proposal.json
+    python tools/lipid_proposal/blind.py check --set SET
+    python tools/lipid_proposal/stub.py --set SET --part tuning --form local --background background.parquet --spectra spectra.npz --out STUB
+    python tools/lipid_proposal/score.py --set SET --part tuning --form local --answers ANSWERS --background background.parquet --spectra spectra.npz --out SCORE
 
 `DATA` is the folder of `tools/lipid_series`. A table with the same columns as `family_members.tsv.gz` works too, for example for families of a known class as positive controls; `--hidden` leaves the name of that class out of the neighbours. The same input gives the same files.
 
@@ -140,7 +246,11 @@ The page is one HTML file for a person, in Japanese, one section per family. It 
 
 ## What is not here
 
-- No proposer and no verification of a proposal.
+- No proposer.
+- No blind set, no background table and no spectra: they are data and stay local. The programs that made them are not here either.
+- The verifier does not check literature claims, and it does not compare a proposal with a structure database.
+- Artefact families of the blind set hold no isotope peaks, dimers or in-source fragments.
+- A pack does not say whether the MS/MS masses of a run are shifted. In such a run a right answer fails.
 - No search in public structure databases. A pack holds formulas, not compounds.
 - The stored M+2 intensities can miss 34S and 37Cl, so they say nothing against sulfur or chlorine.
 - Oxidised, hydroxylated and cyclic chains are not among the chain candidates.

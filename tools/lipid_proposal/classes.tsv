@@ -1,0 +1,149 @@
+# Textbook structures of lipid classes; {R1} is a whole chain, written from the atom that is bound (see proposal.schema.json). Drawn by hand, one position of the chains and of sugars as an example.
+# in_msdial: MS-DIAL has rules for a class with this structure. The list is not complete.
+name	group	chains	in_msdial	smiles
+PC	choline phosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)([O-])OCC[N+](C)(C)C
+LPC	choline phosphate	acyl	yes	O({R1})CC(O)COP(=O)([O-])OCC[N+](C)(C)C
+PC O-	choline phosphate	alkyl,acyl	yes	O({R1})CC(O{R2})COP(=O)([O-])OCC[N+](C)(C)C
+LPC O-	choline phosphate	alkyl	yes	O({R1})CC(O)COP(=O)([O-])OCC[N+](C)(C)C
+PC P-	choline phosphate	1-alkenyl,acyl	yes	O({R1})CC(O{R2})COP(=O)([O-])OCC[N+](C)(C)C
+LPC P-	choline phosphate	1-alkenyl	yes	O({R1})CC(O)COP(=O)([O-])OCC[N+](C)(C)C
+PE	ethanolamine phosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCCN
+LPE	ethanolamine phosphate	acyl	yes	O({R1})CC(O)COP(=O)(O)OCCN
+PE O-	ethanolamine phosphate	alkyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCCN
+LPE O-	ethanolamine phosphate	alkyl	yes	O({R1})CC(O)COP(=O)(O)OCCN
+PE P-	ethanolamine phosphate	1-alkenyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCCN
+LPE P-	ethanolamine phosphate	1-alkenyl	yes	O({R1})CC(O)COP(=O)(O)OCCN
+PS	serine phosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCC(N)C(=O)O
+LPS	serine phosphate	acyl	yes	O({R1})CC(O)COP(=O)(O)OCC(N)C(=O)O
+PS O-	serine phosphate	alkyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCC(N)C(=O)O
+LPS O-	serine phosphate	alkyl	yes	O({R1})CC(O)COP(=O)(O)OCC(N)C(=O)O
+PS P-	serine phosphate	1-alkenyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCC(N)C(=O)O
+PG	glycerol phosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCC(O)CO
+LPG	glycerol phosphate	acyl	yes	O({R1})CC(O)COP(=O)(O)OCC(O)CO
+PG O-	glycerol phosphate	alkyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCC(O)CO
+LPG O-	glycerol phosphate	alkyl	yes	O({R1})CC(O)COP(=O)(O)OCC(O)CO
+PG P-	glycerol phosphate	1-alkenyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCC(O)CO
+PI	inositol phosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OC1C(O)C(O)C(O)C(O)C1O
+LPI	inositol phosphate	acyl	yes	O({R1})CC(O)COP(=O)(O)OC1C(O)C(O)C(O)C(O)C1O
+PI O-	inositol phosphate	alkyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OC1C(O)C(O)C(O)C(O)C1O
+LPI O-	inositol phosphate	alkyl	yes	O({R1})CC(O)COP(=O)(O)OC1C(O)C(O)C(O)C(O)C1O
+PI P-	inositol phosphate	1-alkenyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OC1C(O)C(O)C(O)C(O)C1O
+PA	glycerophosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)O
+LPA	glycerophosphate	acyl	yes	O({R1})CC(O)COP(=O)(O)O
+PA O-	glycerophosphate	alkyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)O
+LPA O-	glycerophosphate	alkyl	yes	O({R1})CC(O)COP(=O)(O)O
+MMPE	ethanolamine phosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCCNC
+DMPE	ethanolamine phosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCCN(C)C
+PMeOH	glycerophosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OC
+PEtOH	glycerophosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCC
+PBtOH	glycerophosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCCCC
+BisMeLPA	glycerophosphate	acyl	yes	O({R1})CC(O)COP(=O)(OC)OC
+PIP	inositol phosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OC1C(O)C(O)C(OP(=O)(O)O)C(O)C1O
+PIP2	inositol phosphate	acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OC1C(O)C(O)C(OP(=O)(O)O)C(OP(=O)(O)O)C1O
+LNAPE	ethanolamine phosphate	acyl,acyl	yes	O({R1})CC(O)COP(=O)(O)OCCN{R2}
+NAPE	ethanolamine phosphate	acyl,acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCCN{R3}
+LNAPS	serine phosphate	acyl,acyl	yes	O({R1})CC(O)COP(=O)(O)OCC(C(=O)O)N{R2}
+GPNAE	ethanolamine phosphate	acyl	yes	OCC(O)COP(=O)(O)OCCN{R1}
+BMP	glycerol phosphate	acyl,acyl	yes	O({R1})CC(O)COP(=O)(O)OCC(O)CO{R2}
+HBMP	glycerol phosphate	acyl,acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCC(O)CO{R3}
+CL	glycerol phosphate	acyl,acyl,acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCC(O)COP(=O)(O)OCC(O{R3})CO{R4}
+MLCL	glycerol phosphate	acyl,acyl,acyl	yes	O({R1})CC(O{R2})COP(=O)(O)OCC(O)COP(=O)(O)OCC(O)CO{R3}
+DLCL	glycerol phosphate	acyl,acyl	yes	O({R1})CC(O)COP(=O)(O)OCC(O)COP(=O)(O)OCC(O)CO{R2}
+MG	glyceride	acyl	yes	O({R1})CC(O)CO
+DG	glyceride	acyl,acyl	yes	O({R1})CC(O{R2})CO
+TG	glyceride	acyl,acyl,acyl	yes	O({R1})CC(O{R2})CO{R3}
+DG O-	glyceride	alkyl,acyl	yes	O({R1})CC(O{R2})CO
+TG O-	glyceride	alkyl,acyl,acyl	yes	O({R1})CC(O{R2})CO{R3}
+MGDG	hexosyl glycerol	acyl,acyl	yes	O({R1})CC(O{R2})COC1OC(CO)C(O)C(O)C1O
+MGMG	hexosyl glycerol	acyl	yes	O({R1})CC(O)COC1OC(CO)C(O)C(O)C1O
+MGDG O-	hexosyl glycerol	alkyl,acyl	yes	O({R1})CC(O{R2})COC1OC(CO)C(O)C(O)C1O
+DGDG	hexosyl glycerol	acyl,acyl	yes	O({R1})CC(O{R2})COC1OC(COC2OC(CO)C(O)C(O)C2O)C(O)C(O)C1O
+DGMG	hexosyl glycerol	acyl	yes	O({R1})CC(O)COC1OC(COC2OC(CO)C(O)C(O)C2O)C(O)C(O)C1O
+DGDG O-	hexosyl glycerol	alkyl,acyl	yes	O({R1})CC(O{R2})COC1OC(COC2OC(CO)C(O)C(O)C2O)C(O)C(O)C1O
+SQDG	sulfo glycerol	acyl,acyl	yes	O({R1})CC(O{R2})COC1OC(CS(=O)(=O)O)C(O)C(O)C1O
+SQMG	sulfo glycerol	acyl	yes	O({R1})CC(O)COC1OC(CS(=O)(=O)O)C(O)C(O)C1O
+SMGDG	sulfo glycerol	acyl,acyl	yes	O({R1})CC(O{R2})COC1OC(CO)C(O)C(OS(=O)(=O)O)C1O
+SMGDG O-	sulfo glycerol	alkyl,acyl	yes	O({R1})CC(O{R2})COC1OC(CO)C(O)C(OS(=O)(=O)O)C1O
+DGGA	glucuronosyl glycerol	acyl,acyl	yes	O({R1})CC(O{R2})COC1OC(C(=O)O)C(O)C(O)C1O
+ADGGA	glucuronosyl glycerol	acyl,acyl,acyl	yes	O({R1})CC(O{R2})COC1OC(C(=O)O)C(O)C(O)C1O{R3}
+DGTS	betaine	acyl,acyl	yes	O({R1})CC(O{R2})COCCC([N+](C)(C)C)C(=O)[O-]
+LDGTS	betaine	acyl	yes	O({R1})CC(O)COCCC([N+](C)(C)C)C(=O)[O-]
+DGTA	betaine	acyl,acyl	yes	O({R1})CC(O{R2})COCC(C[N+](C)(C)C)C(=O)[O-]
+LDGTA	betaine	acyl	yes	O({R1})CC(O)COCC(C[N+](C)(C)C)C(=O)[O-]
+DGCC	betaine	acyl,acyl	yes	O({R1})CC(O{R2})COC(C(=O)[O-])OCC[N+](C)(C)C
+LDGCC	betaine	acyl	yes	O({R1})CC(O)COC(C(=O)[O-])OCC[N+](C)(C)C
+Cer ;O2	sphingoid	tail,acyl	yes	C(O)C(N{R2})C(O){R1}
+Cer ;O3 (hydroxy acid)	sphingoid	tail,tail	yes	C(O)C(NC(=O)C(O){R2})C(O){R1}
+Cer ;O3 (hydroxy base)	sphingoid	tail,acyl	yes	C(O)C(N{R2})C(O)C(O){R1}
+Cer ;O4	sphingoid	tail,tail	yes	C(O)C(NC(=O)C(O){R2})C(O)C(O){R1}
+HexCer ;O2	sphingoid	tail,acyl	yes	C(OC1OC(CO)C(O)C(O)C1O)C(N{R2})C(O){R1}
+HexCer ;O3 (hydroxy acid)	sphingoid	tail,tail	yes	C(OC1OC(CO)C(O)C(O)C1O)C(NC(=O)C(O){R2})C(O){R1}
+HexCer ;O3 (hydroxy base)	sphingoid	tail,acyl	yes	C(OC1OC(CO)C(O)C(O)C1O)C(N{R2})C(O)C(O){R1}
+HexCer ;O4	sphingoid	tail,tail	yes	C(OC1OC(CO)C(O)C(O)C1O)C(NC(=O)C(O){R2})C(O)C(O){R1}
+Hex2Cer ;O2	sphingoid	tail,acyl	yes	C(OC1OC(CO)C(OC2OC(CO)C(O)C(O)C2O)C(O)C1O)C(N{R2})C(O){R1}
+Hex2Cer ;O3 (hydroxy acid)	sphingoid	tail,tail	yes	C(OC1OC(CO)C(OC2OC(CO)C(O)C(O)C2O)C(O)C1O)C(NC(=O)C(O){R2})C(O){R1}
+Hex2Cer ;O3 (hydroxy base)	sphingoid	tail,acyl	yes	C(OC1OC(CO)C(OC2OC(CO)C(O)C(O)C2O)C(O)C1O)C(N{R2})C(O)C(O){R1}
+Hex3Cer ;O2	sphingoid	tail,acyl	yes	C(OC1OC(CO)C(OC2OC(CO)C(OC3OC(CO)C(O)C(O)C3O)C(O)C2O)C(O)C1O)C(N{R2})C(O){R1}
+Hex3Cer ;O3 (hydroxy acid)	sphingoid	tail,tail	yes	C(OC1OC(CO)C(OC2OC(CO)C(OC3OC(CO)C(O)C(O)C3O)C(O)C2O)C(O)C1O)C(NC(=O)C(O){R2})C(O){R1}
+Hex3Cer ;O3 (hydroxy base)	sphingoid	tail,acyl	yes	C(OC1OC(CO)C(OC2OC(CO)C(OC3OC(CO)C(O)C(O)C3O)C(O)C2O)C(O)C1O)C(N{R2})C(O)C(O){R1}
+SM ;O2	choline phosphate	tail,acyl	yes	C(OP(=O)([O-])OCC[N+](C)(C)C)C(N{R2})C(O){R1}
+SM ;O3 (hydroxy acid)	choline phosphate	tail,tail	yes	C(OP(=O)([O-])OCC[N+](C)(C)C)C(NC(=O)C(O){R2})C(O){R1}
+SM ;O3 (hydroxy base)	choline phosphate	tail,acyl	yes	C(OP(=O)([O-])OCC[N+](C)(C)C)C(N{R2})C(O)C(O){R1}
+CerP ;O2	sphingoid	tail,acyl	yes	C(OP(=O)(O)O)C(N{R2})C(O){R1}
+CerP ;O3 (hydroxy acid)	sphingoid	tail,tail	yes	C(OP(=O)(O)O)C(NC(=O)C(O){R2})C(O){R1}
+CerP ;O3 (hydroxy base)	sphingoid	tail,acyl	yes	C(OP(=O)(O)O)C(N{R2})C(O)C(O){R1}
+PE-Cer ;O2	ethanolamine phosphate	tail,acyl	yes	C(OP(=O)(O)OCCN)C(N{R2})C(O){R1}
+PE-Cer ;O3 (hydroxy acid)	ethanolamine phosphate	tail,tail	yes	C(OP(=O)(O)OCCN)C(NC(=O)C(O){R2})C(O){R1}
+PE-Cer ;O3 (hydroxy base)	ethanolamine phosphate	tail,acyl	yes	C(OP(=O)(O)OCCN)C(N{R2})C(O)C(O){R1}
+PI-Cer ;O2	inositol phosphate	tail,acyl	yes	C(OP(=O)(O)OC1C(O)C(O)C(O)C(O)C1O)C(N{R2})C(O){R1}
+PI-Cer ;O3 (hydroxy acid)	inositol phosphate	tail,tail	yes	C(OP(=O)(O)OC1C(O)C(O)C(O)C(O)C1O)C(NC(=O)C(O){R2})C(O){R1}
+PI-Cer ;O3 (hydroxy base)	inositol phosphate	tail,acyl	yes	C(OP(=O)(O)OC1C(O)C(O)C(O)C(O)C1O)C(N{R2})C(O)C(O){R1}
+PI-Cer ;O4	inositol phosphate	tail,tail	yes	C(OP(=O)(O)OC1C(O)C(O)C(O)C(O)C1O)C(NC(=O)C(O){R2})C(O)C(O){R1}
+MIPC ;O2	inositol phosphate	tail,acyl	yes	C(OP(=O)(O)OC1C(O)C(O)C(O)C(O)C1OC1OC(CO)C(O)C(O)C1O)C(N{R2})C(O){R1}
+MIPC ;O3 (hydroxy acid)	inositol phosphate	tail,tail	yes	C(OP(=O)(O)OC1C(O)C(O)C(O)C(O)C1OC1OC(CO)C(O)C(O)C1O)C(NC(=O)C(O){R2})C(O){R1}
+MIPC ;O3 (hydroxy base)	inositol phosphate	tail,acyl	yes	C(OP(=O)(O)OC1C(O)C(O)C(O)C(O)C1OC1OC(CO)C(O)C(O)C1O)C(N{R2})C(O)C(O){R1}
+MIPC ;O4	inositol phosphate	tail,tail	yes	C(OP(=O)(O)OC1C(O)C(O)C(O)C(O)C1OC1OC(CO)C(O)C(O)C1O)C(NC(=O)C(O){R2})C(O)C(O){R1}
+SHexCer ;O2	sulfo sphingoid	tail,acyl	yes	C(OC1OC(CO)C(O)C(OS(=O)(=O)O)C1O)C(N{R2})C(O){R1}
+SHexCer ;O3 (hydroxy acid)	sulfo sphingoid	tail,tail	yes	C(OC1OC(CO)C(O)C(OS(=O)(=O)O)C1O)C(NC(=O)C(O){R2})C(O){R1}
+SHexCer ;O3 (hydroxy base)	sulfo sphingoid	tail,acyl	yes	C(OC1OC(CO)C(O)C(OS(=O)(=O)O)C1O)C(N{R2})C(O)C(O){R1}
+GM3 ;O2	sialic	tail,acyl	yes	C(OC1OC(CO)C(OC2OC(CO)C(O)C(OC3(C(=O)O)CC(O)C(NC(C)=O)C(C(O)C(O)CO)O3)C2O)C(O)C1O)C(N{R2})C(O){R1}
+GM3 ;O3 (hydroxy acid)	sialic	tail,tail	yes	C(OC1OC(CO)C(OC2OC(CO)C(O)C(OC3(C(=O)O)CC(O)C(NC(C)=O)C(C(O)C(O)CO)O3)C2O)C(O)C1O)C(NC(=O)C(O){R2})C(O){R1}
+GM3 ;O3 (hydroxy base)	sialic	tail,acyl	yes	C(OC1OC(CO)C(OC2OC(CO)C(O)C(OC3(C(=O)O)CC(O)C(NC(C)=O)C(C(O)C(O)CO)O3)C2O)C(O)C1O)C(N{R2})C(O)C(O){R1}
+SPB ;O2	sphingoid	tail	yes	C(O)C(N)C(O){R1}
+SPB ;O3	sphingoid	tail	yes	C(O)C(N)C(O)C(O){R1}
+SPBP ;O2	sphingoid	tail	yes	C(OP(=O)(O)O)C(N)C(O){R1}
+SPC ;O2	choline phosphate	tail	yes	C(OP(=O)([O-])OCC[N+](C)(C)C)C(N)C(O){R1}
+SL ;O1	sulfo sphingoid	tail,acyl	yes	C(S(=O)(=O)O)C(N{R2})C(O){R1}
+SL ;O2	sulfo sphingoid	tail,tail	yes	C(S(=O)(=O)O)C(NC(=O)C(O){R2})C(O){R1}
+AHexCer ;O2	sphingoid	tail,acyl,acyl	yes	C(OC1OC(CO{R3})C(O)C(O)C1O)C(N{R2})C(O){R1}
+FA	fatty acid	acyl	yes	O{R1}
+FA ;OH	fatty acid	tail	no	OC(=O)CCCCCCCCCC(O){R1}
+FAHFA	fatty acid	acyl,tail	yes	OC(=O)CCCCCCCCC({R2})O{R1}
+WE	wax	alkyl,acyl	yes	O({R1}){R2}
+FAM	fatty amide	acyl	yes	N{R1}
+CAR	carnitine	acyl	yes	O({R1})C(CC(=O)[O-])C[N+](C)(C)C
+NAE	fatty amide	acyl	yes	N({R1})CCO
+NATau	fatty amide	acyl	yes	N({R1})CCS(=O)(=O)O
+NAGly	acyl amino acid	acyl	yes	N({R1})CC(=O)O
+NAAla	acyl amino acid	acyl	no	N({R1})C(C)C(=O)O
+NASer	acyl amino acid	acyl	no	N({R1})C(CO)C(=O)O
+NAPhe	acyl amino acid	acyl	no	N({R1})C(Cc1ccccc1)C(=O)O
+NATyr	acyl amino acid	acyl	no	N({R1})C(Cc1ccc(O)cc1)C(=O)O
+NATrp	acyl amino acid	acyl	no	N({R1})C(Cc1c[nH]c2ccccc12)C(=O)O
+NAOrn	acyl amino acid	acyl	yes	N({R1})C(CCCN)C(=O)O
+NALys	acyl amino acid	acyl	no	N({R1})C(CCCCN)C(=O)O
+NAArg	acyl amino acid	acyl	no	N({R1})C(CCCN=C(N)N)C(=O)O
+NAHis	acyl amino acid	acyl	no	N({R1})C(Cc1cnc[nH]1)C(=O)O
+NALeu	acyl amino acid	acyl	no	N({R1})C(CC(C)C)C(=O)O
+NAVal	acyl amino acid	acyl	no	N({R1})C(C(C)C)C(=O)O
+NAGln	acyl amino acid	acyl	no	N({R1})C(CCC(N)=O)C(=O)O
+NAGlu	acyl amino acid	acyl	no	N({R1})C(CCC(=O)O)C(=O)O
+NAMet	acyl amino acid	acyl	no	N({R1})C(CCSC)C(=O)O
+NAGlySer	acyl amino acid	acyl	yes	N({R1})CC(=O)NC(CO)C(=O)O
+CE	sterol	acyl	yes	O({R1})C1CCC2(C)C(=CCC3C2CCC2(C)C(C(C)CCCC(C)C)CCC32)C1
+ASG	sterol	acyl	yes	O({R1})CC1OC(OC4CCC5(C)C(=CCC6C5CCC5(C)C(C(C)CCCC(C)C)CCC65)C4)C(O)C(O)C1O
+VAE	retinoid	acyl	yes	O({R1})CC=C(C)C=CC=C(C)C=CC1=C(C)CCCC1(C)C
+NA-histamine	acyl amine	acyl	no	N({R1})CCc1c[nH]cn1
+NA-spermidine	acyl amine	acyl	no	N({R1})CCCCNCCCN
+NA-alaninol	fatty amide	acyl	no	CC(N{R1})CO
+alkyl diethanolamine	alkyl amine	alkyl	no	N({R1})(CCO)CCO
