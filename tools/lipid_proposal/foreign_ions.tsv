@@ -70,8 +70,8 @@ polarity	kind	mz_or_mass	formula	needs	derivation
 +	ion	282.2791	C18H36NO	sphingoid base|phosphoethanolamine	sphingosine d18:1 less water; protonated oleamide has the same formula, and so has palmitoyl ethanolamide less water, which a 16:0 ester of phosphoethanolamine gives by loss of glycerol phosphate
 +	ion	369.3516	C27H45	sterol	cholesterol less water, base peak of cholesteryl esters
 +	ion	269.2264	C20H29	retinol	retinol less water, base peak of retinyl esters
-+	ion	428.0367	C10H16N5O10P2	adenosine phosphate	adenosine diphosphate with a further phosphate group on the ribose, less water: ion of all acyl-CoA
-+	loss	506.9957	C10H16N5O13P3	adenosine phosphate	adenosine triphosphate part of acyl-CoA, its main path
++	ion	428.0367	C10H16N5O10P2	adenosine phosphate	adenosine diphosphate with a further phosphate group on the ribose, less metaphosphoric acid: ion of all acyl-CoA
++	loss	506.9957	C10H16N5O13P3	adenosine phosphate	adenosine diphosphate with a further phosphate group on the ribose (the formula of adenosine triphosphate), leaves the acyl pantetheine: main path of acyl-CoA
 +	ion	136.0618	C5H6N5	adenine	protonated adenine
 +	ion	76.0393	C2H6NO2	glycine	protonated glycine, the acyl chain leaves as ketene
 -	ion	74.0248	C2H4NO2	glycine	anion of glycine, the acyl chain leaves as ketene

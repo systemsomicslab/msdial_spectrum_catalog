@@ -296,6 +296,25 @@ def breaks_easily(b, chains=()):
     return not (x.GetIdx() in chains or y.GetIdx() in chains) and any(a.GetSymbol() == "C" and any(q.GetBondTypeAsDouble() == 2 and q.GetOtherAtom(a).GetSymbol() == "O" for q in a.GetBonds()) for a in (x, y))
 
 
+def breaks_beside(b):
+    """Two kinds of bonds between carbon atoms that break as easily. Benzylic: the bond that leads away from an aromatic ring, one atom further out (alkylresorcinols, m/z 123.044; a chain may hang on it).
+    Retro-aldol: between a carbon atom with a free hydroxyl group and one that holds nitrogen or stands beside a carbonyl group (formaldehyde from N-acyl serine or a ceramide)."""
+    if b.IsInRing() or b.GetBondTypeAsDouble() != 1:
+        return False
+    x, y = b.GetBeginAtom(), b.GetEndAtom()
+    if {x.GetSymbol(), y.GetSymbol()} - {"C", "*"} or x.GetIsAromatic() or y.GetIsAromatic():
+        return False
+    for a, o in ((x, y), (y, x)):
+        beside = [q for q in a.GetNeighbors() if q.GetIdx() != o.GetIdx()]
+        if a.GetSymbol() == "C" and any(q.GetIsAromatic() for q in beside):
+            return True
+        if any(q.GetSymbol() == "O" and q.GetDegree() == 1 and q.GetTotalNumHs() == 1 for q in beside):
+            for q in o.GetNeighbors():
+                if q.GetSymbol() == "N" or (q.GetIdx() != a.GetIdx() and any(e.GetBondTypeAsDouble() == 2 and e.GetOtherAtom(q).GetSymbol() == "O" for e in q.GetBonds() if q.GetSymbol() == "C")):
+                    return True
+    return False
+
+
 def _pieces_of_smiles(smiles, kinds, easy=False):
     text, number = smiles, {}
     for i, k in enumerate(sorted(kinds), 1):
@@ -313,9 +332,11 @@ def _pieces_of_smiles(smiles, kinds, easy=False):
         heavy.append(c)
         element.append("C" if k else a.GetSymbol())
     tails = {i for i, k in enumerate(chain) if k and kinds[k] == "tail"}
-    bonds = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx(), not breaks_easily(b, tails) if easy else b.IsInRing()) for b in x.GetBonds()]          # with easy, what does not break stands as a bond of a ring that never opens
+    # with easy, a bond that does not break stands as a bond of a ring that never opens, and a ring opens at bonds that are not aromatic only
+    bonds = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx(), not (breaks_easily(b, tails) or breaks_beside(b)) if easy else b.IsInRing()) for b in x.GetBonds()]
+    rings = [[i for i in r if not (easy and x.GetBondWithIdx(i).GetIsAromatic())] for r in x.GetRingInfo().BondRings()]
     out = {}
-    for mask in _subgraphs(x.GetNumAtoms(), bonds, [] if easy else [list(r) for r in x.GetRingInfo().BondRings()], CUTS):
+    for mask in _subgraphs(x.GetNumAtoms(), bonds, rings, CUTS):
         at = [i for i in range(x.GetNumAtoms()) if mask >> i & 1]
         c = collections.Counter()
         for i in at:
@@ -348,7 +369,7 @@ def _pieces_of_blocks(blocks):
 
 
 def pieces(proposal, easy=False):
-    """Pieces of the structure of a proposal; None when its SMILES cannot be read. easy: after breaks of bonds that break easily only; building blocks are such pieces already."""
+    """Pieces of the structure of a proposal; None when its SMILES cannot be read. easy: after breaks of bonds that break easily only (breaks_easily, breaks_beside, a ring that is not aromatic); building blocks are such pieces already."""
     x = proposal["structure"]
     kinds = {c["id"]: c["type"] for c in proposal["chains"]}
     t = _cached(x["smiles"], tuple(sorted(kinds.items())), easy) if x.get("smiles") else _pieces_of_blocks(x["blocks"])

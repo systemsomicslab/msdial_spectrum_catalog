@@ -300,7 +300,7 @@ def absent_test(x, by):
 
 def contradiction_test(readings, pieces, background, easy=None):
     """Main ions that the structure does not explain, and ions that a known class shows instead. easy: pieces after breaks of bonds that break easily; the strongest ion or loss that the
-    members share must be one of them. That a structure can give an ion by opening a ring or breaking a carbon chain is no reason for the strongest one."""
+    members share must be one of them. That a structure can give an ion by opening an aromatic ring or breaking a plain carbon chain is no reason for the strongest one."""
     bad, numbers = [], []
     if all(shifted(r) for r in readings):
         return _t("not testable", _off(readings), series=numbers)

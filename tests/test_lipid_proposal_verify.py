@@ -529,7 +529,18 @@ class Structures(unittest.TestCase):
             return [structures.pieces(dict(structure=dict(smiles=smiles), chains=c), easy=e).explains(ion, ("R1",), 1) for e in (False, True)]
         self.assertEqual(loss("O({R1})CC(O)COP(=O)(O)OCCN", "acyl", "C2H8NO4P"), [True, True])
         self.assertEqual(loss("N({R1})C(Cc1ccc(O)cc1)C(=O)O", "acyl", "CH2O2"), [True, True])          # beside a carboxyl group
-        self.assertEqual(loss("N({R1})C(Cc1ccc(O)cc1)C(=O)O", "acyl", "C6H6O"), [True, False])          # phenol, between two carbon atoms
+        self.assertEqual(loss("N({R1})C(Cc1ccc(O)cc1)C(=O)O", "acyl", "C6H6O"), [True, False])          # phenol, the bond at the ring itself
+        self.assertEqual(loss("N({R1})C(Cc1ccc(O)cc1)C(=O)O", "acyl", "C7H6O"), [True, True])          # quinone methide, benzylic
+        self.assertEqual(loss("N({R1})C(Cc1ccc(O)cc1)C(=O)O", "acyl", "C6H5O4"), [True, False])          # needs an open benzene ring; it passed for the head group of a lyso lipid
+        self.assertEqual(loss("N({R1})C(CO)C(=O)O", "acyl", "CH2O"), [True, True])          # retro-aldol
+        self.assertEqual(loss("N({R1})CCCCCO", "acyl", "CH2O"), [True, False])          # nothing beside the carbon atom with the hydroxyl group
+        self.assertEqual(loss("O({R1})CC(O)COP(=O)(O)OCCN", "acyl", "CH5N"), [True, False])          # a phosphate ester has no free hydroxyl group for it
+
+    def test_main_ions_of_textbook_classes_break_off_easily(self):
+        for smiles, kind, charge, ion in (("Oc1cc(O)cc(C{R1})c1", "tail", 1, "C7H7O2"), ("O=c1cc(C{R1})[nH]c2ccccc12", "tail", 1, "C10H9NO"), ("OS(=O)(=O)c1ccc(C(C){R1})cc1", "tail", -1, "C8H7O3S"),
+                                          ("N({R1})C(Cc1c[nH]c2ccccc12)C(=O)O", "acyl", 1, "C9H8N"), ("O({R1})c1c(C)c(C)c2OC(C)(CCCC(C)C)CCc2c1C", "acyl", 1, "C10H13O2"), ("N({R1})C1CCOC1=O", "acyl", 1, "C4H8NO2")):
+            x = dict(structure=dict(smiles=smiles), chains=[dict(id="R1", type=kind)])
+            self.assertTrue(structures.pieces(x, easy=True).explains(F(ion), (), charge), smiles)
 
     def test_a_chain_on_nitrogen_is_no_ether(self):
         for smiles, want in (("OCCN({R1})CCO", "N"), ("O({R1})CC(O)CO", "O"), ("C[N+](C)(C){R1}", "N"), ("N(C(=O)C){R1}", "N"), ("OCCS{R1}", "S"), ("OC(=O)c1ccccc1{R1}", "C"), ("OCC(O)CO", None)):

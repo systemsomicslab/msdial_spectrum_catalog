@@ -167,7 +167,7 @@ With every pass, every "one telling ion" and every series whose masses are off, 
 | chain ions | the chains seen in the ions add up to the composition. Asked of all stated ions together and of each kind alone; one of them must fit | half of the members, and at displaced masses at most half as often |
 | absent ions | ions that must be absent are absent | at most 10 % of the members |
 | contradictions | main ions that the structure cannot give; ions of another known class among them | at most 40 % of the intensity |
-| | the strongest ion or loss that the members share (at least 10 %) comes from breaks of bonds that break easily: between carbon, phosphorus or sulfur and a hetero atom, or beside a carbonyl group. An opened ring or a broken carbon chain may explain a weaker ion | must hold |
+| | the strongest ion or loss that the members share (at least 10 %) comes from breaks of bonds that break easily: between carbon, phosphorus or sulfur and a hetero atom, beside a carbonyl group, one atom away from an aromatic ring (benzylic), between a carbon atom with a hydroxyl group and one that holds nitrogen or a carbonyl group (retro-aldol), or by opening a ring that is not aromatic. An opened aromatic ring or a break inside a plain carbon chain may explain a weaker ion | must hold |
 | decoy | the same proposal with all fragment masses displaced | fewer than 2 diagnostic ions, at each of 6 displacements; none when the answer rests on one ion |
 | retention | longer chain later, more double bonds earlier, inside a run | 80 % of the runs, from 3 runs on |
 | level | the claimed level has its evidence, for example chain ions for L3-SC | |
