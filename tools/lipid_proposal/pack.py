@@ -8,7 +8,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from . import evidence as E, limits as L, spectra as S
+from . import evidence as E, files, limits as L, spectra as S
 from .licences import strictest
 
 NAME = "lipid-evidence-pack/1"
@@ -59,7 +59,7 @@ def rounded(x):
 
 
 def dump(pack):
-    return json.dumps(pack, ensure_ascii=False, indent=1, sort_keys=False) + "\n"
+    return files.json_text(pack)
 
 
 def checksum(text):

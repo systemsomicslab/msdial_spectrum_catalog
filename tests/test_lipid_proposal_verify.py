@@ -159,6 +159,16 @@ class Verifier(Verified):
         self.assertEqual(self.changed(lambda x: x.update(chain_ions=[], level="L3-SI"))["verdict"], "pass")
         self.assertIn("level", self.changed(lambda x: x.update(level="L3-SP"))["failed"])
 
+    def test_a_wrong_class_does_not_pass_by_claiming_less(self):
+        """L4 and L5 claim no class. The ions of the head do not fit here; at these levels nobody asks, so the answer stays open."""
+        def wrong(x, level):
+            x["level"] = level
+            x["structure"]["smiles"] = "O({R1})C(N)C(O{R2})COC(=O)CC(O)CS(=O)(=O)O"          # the same atoms, the nitrogen far from the sulfur
+        self.assertEqual(self.changed(lambda x: wrong(x, "L3-SI"))["verdict"], "fail")
+        for level in ("L4", "L5"):
+            v = self.changed(lambda x: wrong(x, level))
+            self.assertEqual((v["verdict"], v["failed"], v["missing"]), ("open", [], ["diagnostic ions", "decoy"]), v)
+
     def test_a_dense_spectrum_fails_the_decoy(self):
         x = copy.deepcopy(self.pack)
         for m in x["series"][0]["members"]:

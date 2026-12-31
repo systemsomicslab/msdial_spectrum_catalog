@@ -14,6 +14,11 @@ def read_text(path):
         return h.read()
 
 
+def json_text(x):
+    """The one way in which packs and proposals are written."""
+    return json.dumps(x, ensure_ascii=False, indent=1, sort_keys=False) + "\n"
+
+
 def write_text(text, path):
     """Writes beside the target first, so that a stopped program leaves no half file."""
     with open(path + ".part", "w", encoding="utf-8", newline="\n") as h:

@@ -391,7 +391,7 @@ def verify(p, pack, checksum, classes, background=None, hidden=()):
     if x["level"] in ("L4", "L5") and tests["structure"]["result"] == "not testable":
         tests["structure"]["reason"] = "the level claims no structure"
     failed = [k for k, t in tests.items() if t["result"] == "fail"]
-    missing = [k for k in NEEDED if tests[k]["result"] == "not testable"] if x["level"] not in ("L4", "L5") else []
+    missing = [k for k in NEEDED if tests[k]["result"] == "not testable"]          # so L4 and L5 end as "open" at best: they claim no class, and a wrong class must not pass by claiming less
     out.update(verdict="fail" if failed else "open" if missing else "pass", failed=failed, missing=missing, level=x["level"], tests=tests, novelty=novelty(x, by, classes, hidden),
                other_formulas=other_formulas(x, by), series_not_covered=sorted(set(series) - set(entries)), does_not_prove=DOES_NOT_PROVE)
     return out

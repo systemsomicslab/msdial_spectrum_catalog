@@ -7,25 +7,30 @@ The guard does not trust the pack. It asks:
 2. Does the policy written in the pack allow no more than the author allowed on the command line?
 3. Is every source a study whose licence class, worked out here again from the table of studies, is allowed? (Lipid rules only when names given by rules are allowed.)
 4. Does every item name its sources, and is its licence the strictest of them?
-5. Is every free word (organism, sample type, instrument ...) a word that the public metadata of these studies hold? Are all other texts in the fixed form of their key?
+5. Is every free word (organism, sample type, instrument ...) a word that the public metadata of these studies hold? Are all other texts in the fixed form of their key (schema), or one of the texts that the programs write?
 6. Is there no word of the private lists (words of the format itself left aside), no InChIKey, no path, no run key, no name of a library file in any text?
+7. Is the file exactly what pack.py writes for its content? (A key that is there twice would hide its first value from this program, not from a reader of the file.)
 
 What it cannot see: where a number came from. A pack must therefore be made by build.py, which computes a shareable pack from the allowed spectra only.
 studies.tsv: accession, repository, licence_text, words (separated by |). Exit code 0: every pack may be shared; 2: at least one is refused."""
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from lipid_proposal import files, schema_check  # noqa: E402
+from lipid_proposal import chem, files, limits, schema_check  # noqa: E402
 from lipid_proposal.licences import licence_class, shareable, strictest  # noqa: E402
 
 LOOKS_PRIVATE = [("a path", re.compile(r"[A-Za-z]:[\\/]|\\\\|(?:^|\s)/[\w.-]+/")), ("an InChIKey", re.compile(r"\b[A-Z]{14}(?:-[A-Z]{10}-[A-Z])?\b")), ("an InChI", re.compile(r"InChI=")),
                  ("a run key", re.compile(r"\b[0-9a-f]{20,}\b")), ("a library file", re.compile(r"\.(?:msp|lbm2?|dbs|mgf|sqlite)\b", re.I))]
+RULES = "lipid rules of MS-DIAL; the list of molecules comes from a private library"          # the only text of a source that is no study
+GROUPS = {"TFA", "IsoProp", "DMSO"}                                                          # names of solvents in the ion forms of MS-DIAL, beside chemical formulas and those of chem.py
+CLASS_NAME = re.compile(r"(?:(?:[A-Z0-9][a-z]{0,2}-?){2,10}|LPE-N \(FA|LPS-N \(FA)")              # AHexCer, Ac3PIM2; the last two are cut off by MS-DIAL itself
 METADATA = {"organisms", "sample_types", "chromatography", "makers", "instruments"}
 ENERGY = re.compile(r"^(?:not known|\d+(?:\.\d+)?(?:[,/ -]+\d+(?:\.\d+)?)*(?: (?:eV|NCE|NCE mean of steps|V|%))?(?: \((?:lower end of a ramp|several energies in one precursor window|not recorded)\))?)$")
 
@@ -84,6 +89,21 @@ def own_words(schema):
     return out
 
 
+def ion_form(text):
+    """Is it an ion form of short groups that have a mass, and not a text in brackets?"""
+    m = re.fullmatch(r"\[\d{0,2}M((?:[+-]\d{0,2}[A-Za-z][A-Za-z0-9]{0,9}){0,4})\]\d?[+-]", text) if isinstance(text, str) else None
+    return bool(m) and all(x in GROUPS or chem.mass(chem._SPECIAL.get(x, x)) is not None for x in re.findall(r"[+-]\d*([A-Za-z][A-Za-z0-9]*)", m[1]))
+
+
+def _class_names():
+    return {r["name"] for r in files.read_tsv(os.path.join(schema_check.HERE, "classes.tsv"))}
+
+
+def class_name(text, table):
+    """A class name of the public table, or a text of that form (capitals and digits, then the marks O-, P-, ;O2)."""
+    return text in table or CLASS_NAME.fullmatch(re.sub(r"(?: [OP]-)?(?: ;O\d?)?$", "", text)) is not None
+
+
 def _items(x, at="$"):
     if isinstance(x, dict):
         if "from" in x:
@@ -121,7 +141,11 @@ def check(pack, studies, policy, forbidden=frozenset(), schema=None):
         if s["id"] in licence:
             out.append(f"{at}: the id {s['id']} is there twice")
         kind = s.get("kind")
-        if kind == "study":
+        if s.get("name", RULES) != RULES or ("name" in s) != (kind == "lipid_rules"):
+            out.append(at + ".name: a free text; only the lipid rules have a name, and it is fixed")
+        if kind == "lipid_rules" and {"accession", "repository", "licence_text"} & set(s):
+            out.append(at + ": the lipid rules are no study")
+        if kind in ("study", "public_database"):          # a public database needs a row in the table as well
             known = studies.get(s.get("accession"))
             c = "unknown" if known is None else licence_class(known["repository"], known["licence_text"])
             if known is None:
@@ -136,10 +160,6 @@ def check(pack, studies, policy, forbidden=frozenset(), schema=None):
                 out.append(f"{at}: studies of the class {c} are not allowed")
         elif kind == "lipid_rules" and policy.rule_names:
             c = "private"
-        elif kind == "public_database":
-            c = s.get("licence") if s.get("licence") in policy.licences else "unknown"
-            if c == "unknown":
-                out.append(f"{at}: the licence of the database is not allowed")
         else:
             c = "private"
             out.append(f"{at}: a source of the kind {kind} may not be shared")
@@ -164,15 +184,20 @@ def check(pack, studies, policy, forbidden=frozenset(), schema=None):
     for x in o.get("energies") or []:
         if isinstance(x, dict) and not ENERGY.match(str(x.get("name"))):
             out.append("$.occurrence.energies: is no collision energy")
-    own = own_words(schema)
+    # texts that the schema cannot fix
+    if pack.get("limits") != json.loads(json.dumps(limits.written())):
+        out.append("$.limits: are not the limits of these programs")
+    own, table = own_words(schema), _class_names()
     for at, t in texts(pack):
+        if (at.endswith(".form") and at != "$.form" or ".this_and_partner[" in at or ".forms[" in at) and not ion_form(t):
+            out.append(f"{at}: is no ion form")
         for what, r in LOOKS_PRIVATE:
             if r.search(t):
                 out.append(f"{at}: looks like {what}")
         class_of_rules = policy.rule_names and at.endswith(".compound_class")
-        if class_of_rules and t.lower().startswith("named"):
-            out.append(f"{at}: the name of a species, not of a class")
-        if t.strip().lower() in forbidden and t.strip().lower() not in own and not class_of_rules:
+        if class_of_rules and not class_name(t, table):
+            out.append(f"{at}: the name of a species, not of a class" if t.lower().startswith("named") else f"{at}: has not the form of a class name")
+        if t.strip().lower() in forbidden and t.strip().lower() not in own and not (class_of_rules and t in table):
             out.append(f"{at}: a word of the private lists")
     return list(dict.fromkeys(out))
 
@@ -195,7 +220,11 @@ def main(argv=None):
     refused = 0
     for f in a.packs:
         try:
-            bad = check(files.read_json(f), studies, policy, forbidden)
+            t = files.read_text(f)
+            p = json.loads(t)
+            bad = check(p, studies, policy, forbidden)
+            if t != files.json_text(p):
+                bad.append("$: the file is not written as pack.py writes it; something may be hidden, for example under a key that is there twice")
         except ValueError as e:
             bad = [f"cannot be read: {e}"]
         refused += bool(bad)

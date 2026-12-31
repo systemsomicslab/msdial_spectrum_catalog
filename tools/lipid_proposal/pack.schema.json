@@ -94,8 +94,8 @@
     "additionalProperties": false,
     "required": ["a", "b", "difference", "members", "of", "runs", "forms", "from", "licence"],
     "properties": {
-     "a": {"type": "string", "minLength": 1},
-     "b": {"type": "string", "minLength": 1},
+     "a": {"type": "string", "pattern": "^s[0-9]+$"},
+     "b": {"type": "string", "pattern": "^s[0-9]+$"},
      "difference": {"type": "number"},
      "members": {"type": "integer", "minimum": 1},
      "of": {"type": "integer", "minimum": 1},
@@ -142,7 +142,7 @@
      },
      "members": {
       "type": "array",
-      "items": {"type": "string", "minLength": 1},
+      "items": {"$ref": "#/$defs/member_id"},
       "minItems": 1
      },
      "pairs": {"type": "integer", "minimum": 1},
@@ -176,7 +176,7 @@
      "compound_class": {"type": "string"},
      "members": {
       "type": "array",
-      "items": {"type": "string", "minLength": 1},
+      "items": {"$ref": "#/$defs/member_id"},
       "minItems": 1
      },
      "spectra": {"type": "integer", "minimum": 1},
@@ -336,6 +336,8 @@
   }
  },
  "$defs": {
+  "member_id": {"type": "string", "pattern": "^s[0-9]+m[0-9]+$"},
+  "small_loss": {"enum": ["H2O", "2 H2O", "3 H2O", "NH3", "NH3 + H2O", "NH3 + 2 H2O", "CO", "CO2", "HCOOH", "CH3COOH", "H2O + CO2", "CH3", "CH4", "C2H4", "CH3OH", "H2", "HCOONa", "CH3COONa"]},
   "from": {
    "type": "array",
    "items": {
@@ -401,13 +403,13 @@
        "licence"
       ],
       "properties": {
-       "id": {"type": "string", "minLength": 1},
+       "id": {"type": "string", "pattern": "^K[0-9]+$"},
        "mz": {"type": "number"},
        "mz_low": {"type": "number"},
        "mz_high": {"type": "number"},
        "members": {
         "type": "array",
-        "items": {"type": "string", "minLength": 1},
+        "items": {"$ref": "#/$defs/member_id"},
         "minItems": 1
        },
        "share_of_members": {"type": "number", "minimum": 0, "maximum": 1},
@@ -490,13 +492,13 @@
        "licence"
       ],
       "properties": {
-       "id": {"type": "string", "minLength": 1},
+       "id": {"type": "string", "pattern": "^W[0-9]+$"},
        "loss": {"type": "number"},
        "loss_low": {"type": "number"},
        "loss_high": {"type": "number"},
        "members": {
         "type": "array",
-        "items": {"type": "string", "minLength": 1},
+        "items": {"$ref": "#/$defs/member_id"},
         "minItems": 1
        },
        "share_of_members": {"type": "number", "minimum": 0, "maximum": 1},
@@ -530,7 +532,7 @@
        },
        "small_loss": {
         "type": "array",
-        "items": {"type": "string", "minLength": 1}
+        "items": {"$ref": "#/$defs/small_loss"}
        },
        "chains": {
         "type": "array",
@@ -579,10 +581,10 @@
        "licence"
       ],
       "properties": {
-       "id": {"type": "string", "minLength": 1},
+       "id": {"type": "string", "pattern": "^C[0-9]+$"},
        "members": {
         "type": "array",
-        "items": {"type": "string", "minLength": 1},
+        "items": {"$ref": "#/$defs/member_id"},
         "minItems": 1
        },
        "share_of_members": {"type": "number", "minimum": 0, "maximum": 1},
@@ -600,12 +602,12 @@
           "intensity": {"type": "number", "minimum": 0, "maximum": 1},
           "members": {
            "type": "array",
-           "items": {"type": "string", "minLength": 1},
+           "items": {"$ref": "#/$defs/member_id"},
            "minItems": 1
           },
           "constant_too": {
            "type": "array",
-           "items": {"type": "string", "minLength": 1}
+           "items": {"type": "string", "pattern": "^K[0-9]+$"}
           },
           "chains": {
            "type": "array",
@@ -643,7 +645,7 @@
          "additionalProperties": false,
          "required": ["type", "share_of_ions"],
          "properties": {
-          "type": {"type": "string", "minLength": 1},
+          "type": {"enum": ["acylium", "acyl glycerol", "loss of fatty acid", "loss of ketene", "loss of fatty acid + NH3", "sphingoid base - 2 H2O", "carboxylate"]},
           "share_of_ions": {"type": "number", "minimum": 0, "maximum": 1}
          }
         }
@@ -679,7 +681,7 @@
         "additionalProperties": false,
         "required": ["member", "mz", "loss", "intensity", "candidates"],
         "properties": {
-         "member": {"type": "string", "minLength": 1},
+         "member": {"$ref": "#/$defs/member_id"},
          "mz": {"type": "number"},
          "loss": {"type": "number"},
          "intensity": {"type": "number", "minimum": 0, "maximum": 1},
@@ -887,7 +889,7 @@
           "additionalProperties": false,
           "required": ["member", "c", "db", "rt"],
           "properties": {
-           "member": {"type": "string", "minLength": 1},
+           "member": {"$ref": "#/$defs/member_id"},
            "c": {"type": "integer"},
            "db": {"type": "integer"},
            "rt": {"type": "number"}
@@ -1036,7 +1038,7 @@
          "intensity_high": {"type": "number", "minimum": 0, "maximum": 1},
          "share": {"type": "number", "minimum": 0, "maximum": 1},
          "studies": {"type": "integer", "minimum": 1},
-         "track": {"type": "string", "minLength": 1}
+         "track": {"type": "string", "pattern": "^[KWC][0-9]+$"}
         }
        }
       }

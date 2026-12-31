@@ -95,8 +95,9 @@ Two more switches are off for the same reason:
 2. The policy in the pack must not be wider than the one on the command line.
 3. The licence class of every source is worked out again from the table of studies.
 4. Every item must name its sources, and its licence must be the strictest of them.
-5. Every free word must stand in the public metadata of these studies. All other texts have a fixed form.
+5. Every free word must stand in the public metadata of these studies. All other texts have a fixed form: ids, ion forms made of short groups with a mass, class names of the table or of that form, the limits of the programs.
 6. No word of the private lists, no path, no run key, no InChIKey, no name of a library file.
+7. The file must be exactly what `pack.py` writes for its content. Otherwise a text could hide under a key that is there twice.
 
 `build.py` writes a shareable pack only when the guard has nothing against it.
 
@@ -132,7 +133,7 @@ Whether the ions are in the spectra of all members, what a known class would exp
 
 - **fail**: at least one test failed.
 - **pass**: nothing failed, and the form, the structure, the precursors, the diagnostic ions and the decoy were tested.
-- **open**: nothing failed, but one of these five could not be tested.
+- **open**: nothing failed, but one of these five could not be tested. A proposal of level L4 or L5 ends here at best: it claims no class, so its class name and structure are not tested.
 - **abstention**: the proposer gave none.
 
 | test | what is asked | limit |
@@ -169,7 +170,7 @@ The table for point 4 is made by `background.py` from spectra of known classes. 
 
 - The positions of chains, double bonds, hydroxyl groups and rings, and any stereochemistry.
 - Isomers: another arrangement of the same atoms that gives the same pieces can pass as well. Examples are a chain moved to another oxygen, and a methyl group moved from the head group to a chain.
-- The class in the strict sense. That needs a standard, or a second method.
+- The class in the strict sense. That needs a standard, or a second method. Another class whose head group has the same formula passes as a rule, for example another sugar, or methyl groups at another place of the head.
 - That the class is new. The table holds common classes only.
 - That a formula is the only one for an ion. The verifier says how many others fit.
 
@@ -183,11 +184,11 @@ All limits stand at the head of `verify.py`. They come from theory where theory 
 | --- | --- |
 | solvable: the true structure explains at least two diagnostic ions that count | the class |
 | unsolvable: a real class with fewer such ions, also made by taking these ions out | abstention |
-| wrong spacing: known lipids at chance distances that are no CH2 or H2 | abstention |
+| wrong spacing: spectra without a name on a lattice whose steps are no CH2 or H2 | abstention |
 | mixture: two classes on one lattice | abstention |
 | not lipid | abstention |
 
-- **The truth rests on measured spectra of a library**, matched to at least two members with one structure and one sum formula. A name that the lipid rules gave is no truth. A truth from a private library allows only the local form.
+- **The truth rests on measured spectra of a library**, matched to at least two members with one structure and one sum formula. A name that the lipid rules gave is no truth; only the two classes of a mixture are taken from the rules. A truth from a private library allows only the local form.
 - **The class and its relatives are hidden**: names of neighbours, names from computed spectra, library neighbours and links are taken out of the pack.
 - **Two parts.** One third is for work on prompts. The rest is locked: `blind.py open` writes down the run it is opened for, and refuses a second time. The scorer refuses the locked part until then. After a change of the prompt a new locked part is needed.
 - **Relatives stay together.** The split moves whole head group classes.
@@ -255,3 +256,4 @@ The page is one HTML file for a person, in Japanese, one section per family. It 
 - The stored M+2 intensities can miss 34S and 37Cl, so they say nothing against sulfur or chlorine.
 - Oxidised, hydroxylated and cyclic chains are not among the chain candidates.
 - Retention is compared inside a run only.
+- A class whose head group shows only one ion or loss without a chain cannot pass, even when the answer is right. This holds for several common classes.

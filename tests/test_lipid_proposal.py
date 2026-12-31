@@ -5,6 +5,7 @@ import copy
 import io
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -314,6 +315,69 @@ class Guard(World):
         self.refuse(lambda p: p["limits"].update(note="AAAAAAAAAAAAAA-BBBBBBBBBB-N"), word="InChIKey")
         self.refuse(lambda p: p["limits"].update({"0123456789abcdef0123": 1}), word="run key")
         self.refuse(lambda p: p["limits"].update(note="inventive.msp"), word="library file")
+
+    def test_a_text_inside_a_fixed_form_is_refused(self):
+        """A private name does not have to stand alone: it can follow an id, stand in the brackets of an ion form, or be the name of a source."""
+        wide = licences.shareable(("open", "citation", "terms", "nc_nd"), True, True)
+        name = "Secretamide A"
+        places = [(p, at) for p in [self.packs["shareable:nc_nd:rule_names:run_shift"]] for at, t in guard.texts(p) if not at.endswith("(key)") and t]
+        self.assertGreater(len(places), 100)
+        self.assertEqual(guard.check(places[0][0], self.studies, wide, self.forbidden), [])
+
+        def change(x, path, f):
+            for k in path[:-1]:
+                x = x[k]
+            x[path[-1]] = f(x[path[-1]])
+        for p, at in places:
+            path = [int(a) if a else b for a, b in re.findall(r"\[(\d+)\]|\.([^.\[]+)", at)]
+            for f in (lambda t: t + " " + name, lambda t: "[M+Secretamide]+", lambda t: "CCCCCCCC=CCC(=O)NCC(=O)O"):
+                q = copy.deepcopy(p)
+                change(q, path, f)
+                self.assertTrue(guard.check(q, self.studies, wide, self.forbidden), at)
+
+    def test_every_text_of_the_schema_has_a_fixed_form_or_a_rule_in_the_guard(self):
+        """A new key with a free text would be a hole."""
+        free, open_objects = [], []
+
+        def walk(s, at):
+            if isinstance(s, dict):
+                if s.get("x-share") == "never":
+                    return
+                if s.get("type") == "string" and not {"pattern", "enum", "const"} & set(s):
+                    free.append(at)
+                if s.get("type") == "object" and s.get("additionalProperties") is not False:
+                    open_objects.append(at)
+                for k, v in s.items():
+                    walk(v, at if k in ("properties", "items", "$defs") else f"{at}.{k}")
+        walk(schema_check.load("pack.schema.json"), "$")
+        self.assertEqual(sorted(free), sorted(["$.sources." + k for k in ("accession", "repository", "licence_text", "name")] + ["$.neighbours.compound_class", "$.series.ion_form.given_by_msdial.form"]
+                                              + [f"$.occurrence.{k}.name" for k in [*guard.METADATA, "energies"]]))
+        self.assertEqual(open_objects, ["$.limits"])
+
+    def test_names_of_sources_ion_forms_and_classes(self):
+        for change in (lambda p: p["sources"].append(dict(id="S9", kind="public_database", licence="open", name="house library")), lambda p: p["sources"].append(dict(id="S9", kind="public_database", licence="open")),
+                       lambda p: p["sources"][0].update(name="lipid rules of MS-DIAL; the list of molecules comes from a private library")):
+            self.refuse(change, word="sources")
+        for t in ("[M+H]+", "[M+Na]+", "[M+CH3COO]-", "[M+H-2H2O]+", "[2M+H]+", "[M+TFA-H]-", "[M+IsoProp+H]+", "[M+2H]2+", "[M]+"):
+            self.assertTrue(guard.ion_form(t), t)
+        for t in ("[M+Secretamide]+", "[M+H]+ Secretamide", "[M secret]+", "M+H", "[M+H]", "[M+H]+\n", None):
+            self.assertFalse(guard.ion_form(t), t)
+        table = guard._class_names()
+        for t in ("PC", "PE P-", "Cer ;O2", "AHexCer O- ;O3", "Ac3PIM2", "SM ;O3", "PE-Cer ;O3", "GM1 ;O2"):
+            self.assertTrue(guard.class_name(t, table), t)
+        for t in ("Secretamide A", "named: XY", "PC like Secretamide", "Phosphatidylsomething", "C16:0 thing"):
+            self.assertFalse(guard.class_name(t, table), t)
+
+    def test_a_file_that_hides_a_text_under_a_doubled_key_is_refused(self):
+        w = self.world
+        name = self.index[0]["pack_id"] + ".json"
+        t = files.read_text(w / "out" / "shareable" / name)
+        bad = w / "doubled.json"
+        bad.write_text(t.replace('"form": "shareable",', '"form": "Secretamide A",\n "form": "shareable",', 1), encoding="utf-8", newline="\n")
+        self.assertEqual(files.read_json(bad), files.read_json(w / "out" / "shareable" / name))
+        code, said = quiet(guard.main, ["--studies", str(w / "out" / "studies.tsv"), "--", str(bad)])
+        self.assertEqual(code, 2)
+        self.assertIn("not written as", said)
 
     def test_a_study_whose_licence_changed_in_the_table_is_refused(self):
         studies = copy.deepcopy(self.studies)
