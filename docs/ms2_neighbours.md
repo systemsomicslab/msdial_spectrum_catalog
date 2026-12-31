@@ -23,8 +23,8 @@ Both spectra have the same polarity. All limits stand in `neighbour_rule.py`.
 Every pair of rule B is a pair of rule A.
 
 **Score.** The kernel `gnps.modified_cosine` with greedy assignment (`docs/similarity_kernels.md`), tolerance 0.025 Da, on
-square roots of the intensities. Peaks below 1 % of the base peak, above the precursor, or within 17 Da of it are left
-out first. The number of peaks is not limited.
+square roots of the intensities. Peaks below 1 % of the base peak (of the whole spectrum, the precursor included), above the
+precursor, or within 17 Da of it are left out first. Two precursors closer than the tolerance are compared in place only. The number of peaks is not limited.
 
 **Rare.** A fragment is rare when fewer than 0.2 % of all spectra of the polarity have it. A match in place is judged by
 the fragment, a shifted match by the neutral loss, both read from the lighter spectrum. `rare_fragments.py` makes the table.
