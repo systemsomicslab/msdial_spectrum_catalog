@@ -667,10 +667,16 @@ class Page(World):
 
 class NoService(unittest.TestCase):
     def test_no_program_of_the_tool_can_reach_a_service(self):
+        words = ("import socket", "import http", "urllib", "requests", "httpx", "aiohttp", "subprocess", "anthropic", "openai", "api_key")
         for f in sorted((TOOLS / "lipid_proposal").glob("*.py")):
-            t = f.read_text(encoding="utf-8")
-            for word in ("import socket", "import http", "urllib", "requests", "httpx", "aiohttp", "subprocess", "anthropic", "openai", "api_key"):
-                self.assertNotIn(word, t.lower(), f.name)
+            t = f.read_text(encoding="utf-8").lower()
+            found = {w for w in words if w in t}
+            # propose.py alone starts `claude`; it names "anthropic" to keep such variables away from it, and to find the program
+            self.assertEqual(found, {"subprocess", "anthropic"} if f.name == "propose.py" else set(), f.name)
+
+    def test_only_the_proposer_is_imported_by_nobody(self):
+        for f in sorted((TOOLS / "lipid_proposal").glob("*.py")):
+            self.assertNotRegex(f.read_text(encoding="utf-8"), r"import [^\n]*\bpropose\b", f.name)
 
 
 if __name__ == "__main__":

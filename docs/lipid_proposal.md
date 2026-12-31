@@ -4,7 +4,7 @@
 
     family -> evidence pack -> proposal -> check of the form -> verification by a program -> reading by a person
 
-This tool covers everything but the proposer and the person. It contains **no proposer**: no code here contacts a language model or any other service, and a test checks that. Who or what writes a proposal, and what may be given to it, is a decision of the author.
+One program, `propose.py`, asks a language model for the proposal (see "The proposer"). It is the only one that reaches a service, no other program of the tool uses it, and a test checks both. What may be given to a model is a decision of the author: public spectra, packs of studies with a no-derivatives licence included, but nothing from a private library and no names given by lipid rules.
 
 Everything needs numpy and pandas; the build also needs pyarrow; the verifier and all that follows need RDKit. The check of the form works without RDKit: the check of SMILES is then skipped and the program says so. The core in `src/` does not import any of it.
 
@@ -197,6 +197,20 @@ The table for point 4 is made by `background.py` from spectra of known classes. 
 
 All limits stand at the head of `verify.py`. They come from theory where theory gives one, and otherwise from known lipids. No unknown family was looked at.
 
+## The proposer
+
+`propose.py` sends one pack per call to the command line program `claude`, under the sign-in of the person who runs it, and writes one proposal per answer.
+
+- **Text.** `pack_text.py` writes the pack as compact text, about a sixth of the JSON. No fact is left out: a test changes every value of a pack and asks that the text changes, and a part that the program does not know is an error. Masses keep 4 decimals. What follows from something else is not repeated (the licence of an item follows from its sources).
+- **Prompt.** `prompts/propose.v3.md` is used; earlier versions are kept beside it. It says what the fields mean, what counts as evidence, the traps (isobars, ion forms, ethers, mixtures, chance families), the three outcomes and the form of the answer. It says that an abstention is a good answer, and that the formula of the precursor is no evidence. The class of its example is not in the table of textbook classes, and no class is named with its ions.
+- **Isolation.** No tools, no MCP servers, no settings, no memory, no skills, no saved session, an empty new folder, and an environment without variables that change the account or the address. The program reports at its start what the model has; if a tool, a server, a skill or a command is named, if a key was used, or if another model answers, the answer is thrown away and the run ends.
+  The program adds a short note of its own that cannot be switched off: folder, operating system, date, name of the model, and the mail address of the account.
+- **Guard.** Before every call the guard reads the pack again. Only the form `shareable:nc_nd` without rule names and without mass shifts is sent. Packs of the locked part of a blind set are refused by folder and by id; `--locked` works only after `blind.py open`.
+- **From the answer to a proposal.** The model writes class, chains, structure, ion form, ions, alternatives and confidence. The program adds ids, checksum and the sum formula of the structure. When the stated carbon atoms and double bonds miss the m/z of the member, they are set by arithmetic, and this is noted. Nothing else is repaired, and there is no second question: a wrong form counts as wrong.
+- **Record.** For each call: model as returned, version of the program, effort, checksums of prompt, pack and text, tokens, time, share of the weekly plan, raw answer. A ledger over all runs holds the budget (`--most-calls`). At the limit of the plan the run ends.
+
+`baseline.py` is a proposer without a model: the class of the textbook table that explains the most ions. A model has to be better than this. The baseline can only name classes of the table, so on a blind set of textbook classes it is a strong opponent, and for a new class it has no answer.
+
 ## The blind test set
 
 `blind.py` handles a folder with families whose answer is known. A proposer must propose for some and abstain from others:
@@ -215,7 +229,7 @@ All limits stand at the head of `verify.py`. They come from theory where theory 
 - **The class and its relatives are hidden**: names of neighbours, names from computed spectra, library neighbours and links are taken out of the pack.
 - **Two parts.** One third is for work on prompts. The rest is locked: `blind.py open` writes down the run it is opened for, and refuses a second time. The scorer refuses the locked part until then. After a change of the prompt a new locked part is needed.
 - **Relatives stay together.** The split moves whole head group classes.
-- The key holds the answers and a checksum of every pack. **A proposer must get the text of one pack and nothing else**, no folder and no tools. The programs cannot enforce this.
+- The key holds the answers and a checksum of every pack. **A proposer must get the text of one pack and nothing else**, no folder and no tools. `propose.py` takes care of this; for another proposer the programs cannot enforce it.
 
 The set measures whether a proposer reads evidence. It does not measure whether it finds something new, because all its classes are known to chemistry, and a language model may have read about them.
 
@@ -269,6 +283,8 @@ The cost has no limit here. That is for the author.
     python tools/lipid_proposal/proposal.py --pack OUT/local/P0123456789ab.json proposal.json
     python tools/lipid_proposal/verify.py --pack OUT/local/P0123456789ab.json --background background.parquet --out VERIFIED proposal.json
     python tools/lipid_proposal/blind.py check --set SET
+    python tools/lipid_proposal/propose.py --packs SET/tuning/shareable-nc-nd/*.json --set SET --studies OUT/studies.tsv --forbid private_names.txt --out RUN --ledger calls.tsv --most-calls 100 --repeats 3
+    python tools/lipid_proposal/baseline.py --out BASELINE SET/tuning/shareable-nc-nd/*.json
     python tools/lipid_proposal/stub.py --set SET --part tuning --form local --background background.parquet --spectra spectra.npz --out STUB
     python tools/lipid_proposal/score.py --set SET --part tuning --form local --answers ANSWERS --background background.parquet --spectra spectra.npz --out SCORE
 
@@ -278,8 +294,9 @@ The page is one HTML file for a person, in Japanese, one section per family. It 
 
 ## What is not here
 
-- No proposer.
+- No answers of a model and no scores: they are results and stay local.
 - No blind set, no background table and no spectra: they are data and stay local. The programs that made them are not here either.
+- With many ions in a pack, the chain ions of a right class can fit at displaced masses too. The more kinds of chain ions a proposal names, the sooner this happens, and the proposal fails.
 - The verifier does not check literature claims, and it does not compare a proposal with a structure database.
 - Artefact families of the blind set hold no isotope peaks, dimers or in-source fragments.
 - The MS/MS masses of a run that is off are not corrected. No answer can pass in such a series.
