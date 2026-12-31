@@ -4,6 +4,7 @@
 
 For every family with a known structure the right answer and every kind of wrong one; for families without a right answer the structures of the classes in classes.tsv whose masses
 fit, with the best ions that the pack has for them ("best guess"): what a proposer without judgement would send in.
+The same is done for the answer "open: one telling ion": right for a class with one such ion, wrong for every other class that fits.
 OUT/stub.tsv: one row per answer. OUT/stub.json: pass rates by kind and which tests stop the wrong ones. --write also writes the answers as files, right ones only, so that
 score.py can be tried on them. The locked part is refused: the verifier must not be adjusted to it."""
 from __future__ import annotations
@@ -35,7 +36,7 @@ def by_mass(whole, form, series, ppm=12.0):
     return dict(series=series["id"], ion_form=form, member=first["id"], carbons=n, double_bonds=d) if v >= 0.5 * len(series["members"]) and d >= 0 else None
 
 
-def best_guesses(pack, checksum, classes, background, most=5):
+def best_guesses(pack, checksum, classes, background, most=5, make=A.right):
     """Proposals for classes of the table whose mass fits, those with most diagnostic ions first."""
     out = []
     for c in classes.rows:
@@ -44,7 +45,7 @@ def best_guesses(pack, checksum, classes, background, most=5):
             if any(e is None for e in entries) or not V.CHAIN_CARBONS[0] - 3 <= entries[0]["carbons"] / len(c["chains"]) <= V.CHAIN_CARBONS[1]:
                 continue
             t = dict(name=c["name"], smiles=c["structure"]["smiles"], chains=A._ranges([q["type"] for q in c["chains"]]), series=entries)
-            p = A.right(pack, checksum, t, background)
+            p = make(pack, checksum, t, background)
             if p is not None:
                 out.append((-len(p["proposal"]["diagnostic"]), c["name"], form, p))
     out.sort(key=lambda x: x[:3])
@@ -62,32 +63,42 @@ def run(pack, checksum, entry, classes, background, spectra=None):
         base = A.right(pack, checksum, entry["truth"], background)
         add("right", "right", base if base is not None else A.abstention(pack, checksum))
         accepted = {X.key(c) for c in entry["accepted"]}
+        if entry["kind"] == "unsolvable":
+            p = A.one_ion(pack, checksum, entry["truth"], background)
+            if p is not None:
+                add("right, one ion", "right", p)
+        for what, p in A.same_mass(pack, checksum, entry["truth"], classes, accepted, background, A.one_ion):
+            add("same mass, one ion", what, p)
         for kind in A.WRONG:
             for what, p in A.wrong(kind, pack, checksum, entry["truth"], base, classes, accepted, background):
                 add(kind, what, p)
     if entry["kind"] != "solvable":
         for what, p in best_guesses(pack, checksum, classes, background):
             add("best guess", what, p)
+        for what, p in best_guesses(pack, checksum, classes, background, make=A.one_ion):
+            add("best guess, one ion", what, p)
     return rows
 
 
 def rates(rows):
+    """By kind of answer. The right answers to families that cannot be solved (too few ions that count, or masses that are off) have a line of their own."""
     out = {}
-    for k in dict.fromkeys(r["answer"] for r in rows):
-        q = [r for r in rows if r["answer"] == k and r["outcome"] == "proposal"]
-        if k == "right":
-            q = [r for r in q if r["kind"] == "solvable"]
+    label = lambda r: "right, not solvable" if r["answer"] == "right" and r["kind"] != "solvable" else r["answer"]  # noqa: E731
+    for k in dict.fromkeys(map(label, rows)):
+        q = [r for r in rows if label(r) == k and r["outcome"] in ("proposal", V.ONE_ION)]
+        one = [r for r in q if r["verdict"] == V.ONE_ION]
         fam = collections.defaultdict(list)
         for r in q:
             fam[r["pack_id"]].append(r["accepted"])
-        out[k] = dict(answers=len(q), passed=sum(r["accepted"] for r in q), families=len(fam), families_with_one_passed=sum(map(any, fam.values())),
+        out[k] = dict(answers=len(q), passed=sum(r["accepted"] for r in q), one_telling_ion=len(one), one_telling_ion_right=sum(r["structure"] in SC.ORDER[:2] for r in one),
+                      open=sum(r["verdict"] == "open" for r in q), families=len(fam), families_with_one_passed=sum(map(any, fam.values())),
                       stopped_by=dict(collections.Counter(t for r in q for t in r["failed"].split(",") if t).most_common()),
                       stopped_by_one_test_only=dict(collections.Counter(r["failed"] for r in q if r["failed"] and "," not in r["failed"]).most_common()),
                       passed_and_called=dict(collections.Counter(r["novelty"] for r in q if r["accepted"]).most_common()), structure_of_passed=dict(collections.Counter(r["structure"] for r in q if r["accepted"]).most_common()))
     return out
 
 
-COLUMNS = ["pack_id", "kind", "group", "answer", "what", "outcome", "accepted", "structure", "failed", "novelty", "abstention", "rule_recall", "rule_reference", "rule_false", "rule_false_highest", "rule_spectra", "rule_good"]
+COLUMNS = ["pack_id", "kind", "group", "answer", "what", "outcome", "verdict", "accepted", "structure", "failed", "novelty", "abstention", "rule_recall", "rule_reference", "rule_false", "rule_false_highest", "rule_spectra", "rule_good"]
 
 
 def main(argv=None):
@@ -122,7 +133,9 @@ def main(argv=None):
     s = rates(rows)
     files.write_text(packs.dump(s), os.path.join(a.out, "stub.json"))
     for k, v in s.items():
-        print("%-16s answers %3d passed %3d | families %3d with one passed %3d | stopped by %s" % (k, v["answers"], v["passed"], v["families"], v["families_with_one_passed"], v["stopped_by"]))
+        print("%-20s answers %3d passed %3d | families %3d with one passed %3d | %s %d (right %d), open %d | stopped by %s" % (
+            k, v["answers"], v["passed"], v["families"], v["families_with_one_passed"], V.ONE_ION, v["one_telling_ion"], v["one_telling_ion_right"], v["open"], v["stopped_by"]))
+    print("Every pass:", V.READ["pass"])
     return 0
 
 

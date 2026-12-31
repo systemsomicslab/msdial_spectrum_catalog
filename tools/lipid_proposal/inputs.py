@@ -49,9 +49,10 @@ def _energy(folder_file, wanted):
     return out
 
 
-def load(data, members, table=None, energies=None, pairs=None, log=print):
+def load(data, members, table=None, energies=None, pairs=None, log=print, run_errors=None):
     """data: folder of tools/lipid_series (nodes.parquet, spec.parquet, runs2.parquet, context.json, runs/). members: table with the columns of family_members.tsv
-    (family, polarity, series, node, c, u, alignment_id, rt, study, unit_key). pairs: folder of tools/ms2_neighbours with the column adduct. energies: list of tables."""
+    (family, polarity, series, node, c, u, alignment_id, rt, study, unit_key). pairs: folder of tools/ms2_neighbours with the column adduct. energies: list of tables.
+    run_errors: table of run_errors.py (unit_key, ppm, spread): the measured error of the MS/MS masses of a run."""
     f = lambda x: os.path.join(data, x)  # noqa: E731
     runs = pd.read_parquet(f("runs2.parquet"))
     context = read_json(f("context.json"))          # {unit key: dict(accession, licence, species, other, chromatography)}
@@ -82,6 +83,8 @@ def load(data, members, table=None, energies=None, pairs=None, log=print):
     for t in energies or []:
         energy.update(_energy(t, set(r.unit_key)))
     r["energy"] = [energy.get(k, "") for k in zip(r.unit_key, r.alignment_id)]
+    t = run_errors.set_index("unit_key") if run_errors is not None else pd.DataFrame(columns=["ppm", "spread"], dtype=float)
+    r["run_ppm"], r["run_spread"] = r.unit_key.map(t.ppm).astype(float), r.unit_key.map(t.spread).astype(float)
     _runs(r, f("runs"), log)
     p = _pairs(pairs, r, spec, f("nodes.parquet"), runs, log) if pairs else None
     text = [context[u]["licence"] or "" for u in runs.unit_key]
@@ -90,8 +93,8 @@ def load(data, members, table=None, energies=None, pairs=None, log=print):
 
 
 def _runs(r, folder, log):
-    """Peaks of every row, and its partner ions in its run."""
-    peaks, tested, hits = [None] * len(r), [False] * len(r), [set()] * len(r)
+    """Peaks of every row, its partner ions in its run, and whether it looks like the M+2 peak of another ion."""
+    peaks, tested, hits, below = [None] * len(r), [False] * len(r), [set()] * len(r), [False] * len(r)
     for n, (unit, g) in enumerate(r.groupby("unit_key", sort=True), 1):
         t = pd.read_parquet(os.path.join(folder, unit + ".parquet"), columns=["aid", "mz", "rt", "npk"])
         with np.load(os.path.join(folder, unit + ".npz")) as z:
@@ -104,6 +107,8 @@ def _runs(r, folder, log):
             want = [dict(key=i, spot=int(at[a])) for i, a in zip(q.index, q.alignment_id)]
             for key, ok, hit in evidence.partners(want, spots, int(polarity), L.accuracy(q.cls.iloc[0])):
                 tested[key], hits[key] = ok, hit
+            for key, hit in evidence.two_below(want, spots, L.accuracy(q.cls.iloc[0])):
+                below[key] = hit
         for i, a in zip(g.index, g.alignment_id):
             k = int(at[a])
             m, w = pm[off[k]:off[k + 1]], pi[off[k]:off[k + 1]]
@@ -111,7 +116,7 @@ def _runs(r, folder, log):
             peaks[i] = (m[o], w[o])
         if n % 50 == 0:
             log(n, "runs")
-    r["peaks"], r["partner_tested"], r["partner_hits"] = peaks, tested, hits
+    r["peaks"], r["partner_tested"], r["partner_hits"], r["two_below"] = peaks, tested, hits, below
 
 
 def _pairs(folder, r, spec, nodes_file, runs, log):

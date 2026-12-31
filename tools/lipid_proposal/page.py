@@ -235,6 +235,15 @@ def ion_form(series):
     return head + (f"<ul>{''.join(t)}</ul>" if t else "") + f'<p class="soft">MS-DIAL が名前のないスペクトルに付けた形: {esc(given or "なし")}(何も分からないときも [M+H]+ / [M-H]- と書く)</p>'
 
 
+MASSES = {"reliable": "信頼できる", "shifted": "ずれている(式の限界を超えるランが多く、フラグメントの式は確かめられない)", "not measured": "測れていない"}
+
+
+def masses(series):
+    q, k = series["ms2_masses"], sum(2 * m["two_below"]["looks_like_m2"] >= m["two_below"]["spectra"] for m in series["members"])
+    ppm = f'。誤差の中央値 {q["median_ppm"]:+.1f} ppm({q["low_ppm"]:+.1f} から {q["high_ppm"]:+.1f})' if q["median_ppm"] is not None else ""
+    return f'<p>MS/MS の質量: {MASSES[q["status"]]}。測れたラン {q["runs_measured"]}/{q["runs"]}、ずれたラン {q["runs_off"]}{ppm}。別イオンの M+2 に見える組成 {k}/{len(series["members"])}。</p>'
+
+
 def words(rows, unit="研究", n=8):
     return "、".join(f'{esc(x["name"])} {x["studies"]}' for x in rows[:n]) + (f" ほか {len(rows) - n}" if len(rows) > n else "") if rows else "記載なし"
 
@@ -252,7 +261,7 @@ def section(p, heading, note):
         facts.append(("このバンドの誤りの割合(低めの見積もり)", f'{step["false_share"] * 100:.0f} %({step["false_share_low"] * 100:.0f} から {step["false_share_high"] * 100:.0f} %)'))
     s.append('<div class="facts">' + "".join(f"<div><b>{a}</b>{b}</div>" for a, b in facts) + "</div>")
     for x in p["series"]:
-        s.append(f'<h4>{x["id"]}: {"ポジティブ" if x["polarity"] > 0 else "ネガティブ"}、{x["compositions"]} 組成</h4><div class="wide">{msms(x)}</div><div class="wide">{retention(x)}</div>{ion_table(x)}{ion_form(x)}{member_table(x)}')
+        s.append(f'<h4>{x["id"]}: {"ポジティブ" if x["polarity"] > 0 else "ネガティブ"}、{x["compositions"]} 組成</h4><div class="wide">{msms(x)}</div><div class="wide">{retention(x)}</div>{ion_table(x)}{masses(x)}{ion_form(x)}{member_table(x)}')
     if p["relations"]:
         s.append("<h4>系列どうしの関係(共溶出し、質量差が一定)</h4><ul>" + "".join(f'<li>{r["a"]} と {r["b"]}: 差 {r["difference"]:+.4f}、{r["members"]}/{r["of"]} 組成、{r["runs"]} ラン。{esc("、".join(" と ".join(v) for v in r["forms"]) or "一般的なイオン形の差ではない")}</li>' for r in p["relations"]) + "</ul>")
     near = p.get("neighbours", [])

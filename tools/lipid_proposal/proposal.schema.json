@@ -1,13 +1,13 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
- "$id": "lipid-class-proposal/1",
+ "$id": "lipid-class-proposal/2",
  "title": "Proposal of a lipid class for one evidence pack, or an abstention",
  "description": "Every formula is fixed + one unit CnH(2n-2m) for each named chain (n carbon atoms, m double bonds). An ion is written with its charge: its formula is that of the ion, H+ included; a loss is neutral.",
  "type": "object",
  "additionalProperties": false,
  "required": ["schema", "pack_id", "pack_checksum", "proposer", "outcome"],
  "properties": {
-  "schema": {"const": "lipid-class-proposal/1"},
+  "schema": {"const": "lipid-class-proposal/2"},
   "pack_id": {
    "type": "string",
    "pattern": "^P[0-9a-f]{12}$"
@@ -30,7 +30,8 @@
    }
   },
   "outcome": {
-   "enum": ["proposal", "abstention"]
+   "enum": ["proposal", "open: one telling ion", "abstention"],
+   "description": "open: one telling ion = the class shows only one ion or loss of its head group, and chain ions. It holds a proposal like any other, is never counted as accepted, and goes to a person."
   },
   "abstention": {"$ref": "#/$defs/abstention"},
   "proposal": {"$ref": "#/$defs/proposal"}
@@ -39,7 +40,9 @@
   {
    "required": ["proposal"],
    "properties": {
-    "outcome": {"const": "proposal"}
+    "outcome": {
+     "enum": ["proposal", "open: one telling ion"]
+    }
    }
   },
   {
@@ -306,7 +309,8 @@
       },
       "description": "pack_items: ids of the tracks of the pack that show it."
      },
-     "minItems": 2
+     "minItems": 1,
+     "description": "At least two for the outcome 'proposal'. One is enough for the outcome 'open: one telling ion', together with chain ions."
     },
     "chain_ions": {
      "type": "array",

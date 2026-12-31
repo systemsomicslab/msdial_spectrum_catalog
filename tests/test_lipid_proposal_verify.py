@@ -78,7 +78,9 @@ class Verifier(Verified):
         self.assertEqual(v["level"], "L3-SC")
         for k in ("structure", "precursor", "ion form", "isotopes", "diagnostic ions", "chain ions", "contradictions", "decoy", "retention"):
             self.assertEqual(v["tests"][k]["result"], "pass", (k, v["tests"][k]))
-        self.assertEqual(v["novelty"]["status"], "not in the table")
+        self.assertEqual(v["novelty"]["status"], verify.NO_MATCH)
+        self.assertIn("says nothing about new", verify.NO_MATCH)
+        self.assertIn("same formula", v["a_person_must_read"])
         self.assertTrue(v["does_not_prove"])
 
     def test_an_abstention_is_no_failure(self):
@@ -126,10 +128,84 @@ class Verifier(Verified):
         t = table()
         more = background.table({(-1, g): [(np.array([at]), np.ones(1), 800.0)] * 20 for g in ("C%d" % i for i in range(10))})
         v = self.verify(self.right, background=background.Background(pd.concat([t, more])))
-        self.assertIn("diagnostic ions", v["failed"])
+        self.assertEqual((v["verdict"], v["failed"]), (verify.ONE_ION, []))          # the loss is left
+        self.assertEqual(v["tests"]["diagnostic ions"]["result"], "one ion")
         self.assertIn("common to many classes", str(v["tests"]["diagnostic ions"]["ions"]))
         hidden = self.verify(self.right, background=background.Background(pd.concat([t, more]), {"C%d" % i for i in range(10)}))
         self.assertEqual(hidden["verdict"], "pass")
+
+    def test_one_telling_ion_is_an_outcome_of_its_own(self):
+        p = answers.one_ion(self.pack, self.checksum, self.truth, self.background)
+        self.assertIsNone(p)          # this class has two
+        p = copy.deepcopy(self.right)
+        p["outcome"] = verify.ONE_ION
+        del p["proposal"]["diagnostic"][1:]
+        v = self.verify(p)
+        self.assertEqual((v["verdict"], v["failed"]), (verify.ONE_ION, []))
+        self.assertIn("not accepted", v["a_person_must_read"])
+        q = copy.deepcopy(p)
+        q["proposal"]["diagnostic"][0].update(fixed=F("C2H8N4O2S"))          # no piece of the structure
+        v = self.verify(q)
+        self.assertEqual((v["verdict"], "diagnostic ions" in v["failed"]), ("fail", True))
+        q = copy.deepcopy(p)
+        q["proposal"]["chain_ions"] = []
+        self.assertEqual(self.verify(q)["failed"], ["form"])
+        q = dict(copy.deepcopy(self.right), outcome=verify.ONE_ION)          # said by the proposer although two ions count: still no pass
+        self.assertEqual(self.verify(q)["verdict"], verify.ONE_ION)
+
+    def test_one_telling_ion_must_not_be_there_at_displaced_masses(self):
+        x = copy.deepcopy(self.pack)
+        at = chem.mass_of(HEAD) + chem.ELECTRON
+        for m in x["series"][0]["members"]:
+            m["ms2"]["ions"] += [dict(m["ms2"]["ions"][0], mz=at + d, loss=m["precursor_mz"] - at - d, intensity=0.5) for d in ions.DISPLACED]
+        p = copy.deepcopy(self.right)
+        p["outcome"] = verify.ONE_ION
+        p["proposal"]["diagnostic"] = [i for i in p["proposal"]["diagnostic"] if i["kind"] == "ion"][:1]
+        v = verify.verify(p, x, self.checksum, self.classes, self.background)
+        self.assertEqual(v["tests"]["decoy"]["result"], "fail")
+        self.assertEqual(v["verdict"], "fail")
+
+    def masses(self, status, ppm=None, accuracy=None, below=0):
+        x = copy.deepcopy(self.pack)
+        s = x["series"][0]
+        s["ms2_masses"].update(status=status, median_ppm=ppm)
+        for m in s["members"][:round(below * len(s["members"]))]:
+            m["two_below"]["looks_like_m2"] = m["two_below"]["spectra"]
+        for m in s["members"] if accuracy else ():
+            m["accuracy"] = accuracy
+        return x
+
+    def test_runs_whose_masses_are_off_end_as_open(self):
+        x = self.masses("shifted", 40.0)
+        for m in x["series"][0]["members"]:          # every fragment 40 ppm too high
+            for i in m["ms2"]["ions"]:
+                i["mz"] *= 1 + 40e-6
+        v = verify.verify(self.right, x, self.checksum, self.classes, self.background)
+        self.assertEqual((v["verdict"], v["failed"]), ("open", []), v)
+        self.assertIn("40.0 ppm", v["tests"]["diagnostic ions"]["reason"])
+        self.assertIn("masses of these runs are off", v["a_person_must_read"])
+        p = copy.deepcopy(self.right)
+        next(d for d in p["proposal"]["diagnostic"] if d["kind"] == "ion").update(fixed=F("C2H8N4O2S"))
+        self.assertEqual(verify.verify(p, x, self.checksum, self.classes, self.background)["failed"], ["diagnostic ions"])          # no piece of the structure: that needs no mass
+
+    def test_a_precursor_within_the_measured_error_is_not_tested(self):
+        for error, want in ((30e-6, "not testable"), (90e-6, "fail")):
+            x = self.masses("shifted", 40.0)
+            for m in x["series"][0]["members"]:
+                for k in ("precursor_mz", "precursor_mz_low", "precursor_mz_high"):
+                    m[k] *= 1 + error
+            self.assertEqual(verify.verify(self.right, x, self.checksum, self.classes, self.background)["tests"]["precursor"]["result"], want)
+
+    def test_two_13c_taken_for_two_hydrogen_atoms(self):
+        f = lambda *a, **k: verify.verify(self.right, self.masses(*a, **k), self.checksum, self.classes, self.background)  # noqa: E731
+        self.assertEqual(f("reliable")["verdict"], "pass")
+        self.assertEqual(f("reliable", below=0.5)["failed"], [verify.ISOTOPE])
+        x = self.masses("not measured", accuracy="TOF")
+        self.assertEqual(verify.verify(self.right, x, self.checksum, self.classes, self.background)["verdict"], "pass")          # tested, and nothing was found
+        for m in x["series"][0]["members"]:
+            del m["two_below"]
+        v = verify.verify(self.right, x, self.checksum, self.classes, self.background)
+        self.assertEqual((v["verdict"], v["missing"]), ("open", [verify.ISOTOPE]))
 
     def test_an_ion_of_another_class_that_stays_open(self):
         x = copy.deepcopy(self.pack)
@@ -191,7 +267,7 @@ class Verifier(Verified):
         moved = dict(c.rows[-1], name="XR", structure=dict(smiles="O({R1})CC(O)COC(=O)NCC(O{R2})CS(=O)(=O)O"))
         moved["core"] = structures.key(structures.core_of_class(moved["structure"]["smiles"], moved["chains"]))
         c.rows[-1] = moved
-        self.assertIn(f(), ("not told apart from a known class", "not in the table"))
+        self.assertIn(f(), ("not told apart from a known class", verify.NO_MATCH))
         self.assertEqual([r["name"] for r in verify.novelty(self.right["proposal"], {"s1": ions.Reading(self.right["proposal"], self.right["proposal"]["series"][0], self.pack["series"][0])}, c)["same_formula"]], ["XR"])
 
     def test_command_line(self):
@@ -201,7 +277,9 @@ class Verifier(Verified):
         with mock.patch.object(pd, "read_parquet", lambda *_a, **_k: self.table):
             code, said = base.quiet(verify.main, ["--pack", str(self.path), "--background", "x.parquet", "--out", str(w / "verified"), "--short", str(a)])
         self.assertEqual(code, 0, said)
-        self.assertNotIn("not in the table", said)
+        self.assertNotIn(verify.NO_MATCH, said)
+        self.assertIn(verify.READ["pass"], said)
+        self.assertEqual([r["verdict"] for r in files.read_tsv(w / "verified" / "reading_list.tsv")], ["pass"])
         self.assertEqual(files.read_json(w / "verified" / "right.verified.json")["verdict"], "pass")
         self.assertEqual(base.quiet(verify.main, ["--pack", str(self.path), str(a)])[0], 2)          # no background, no pass
 
@@ -230,10 +308,10 @@ class Set(Verified):
             text = pack.dump(p)
             (cls.set / part / "local").mkdir(parents=True)
             files.write_text(text, str(cls.set / part / "local" / (p["pack_id"] + ".json")))
-            entries.append(dict(family=1, polarity=-1, kind="solvable", part=part, group=part, names=["XQ"], accepted=[structures.core_of_class(SMILES, cls.right["proposal"]["chains"])], hidden=["XQ"], rule=["XQ"], words=["XQ"],
+            entries.append(dict(family=1, polarity=-1, kind="solvable", part=part, group=part, names=["XQ"], accepted=[structures.core_of_class(SMILES, cls.right["proposal"]["chains"])] if part == "tuning" else [], hidden=["XQ"], rule=["XQ"], words=["XQ"],
                                 truth=cls.truth, packs={"local": dict(pack_id=p["pack_id"], checksum=pack.checksum(text))}))
         cls.entries = entries
-        blind.write_key(str(cls.set), dict(schema="lipid-blind-key/1", families=entries))
+        blind.write_key(str(cls.set), dict(schema="lipid-blind-key/2", families=entries))
         head, p = chem.mass_of(HEAD) + chem.ELECTRON, base.precursor(((16, 0), (18, 1)))
         both = lambda q: [head, q - chem.mass_of(LOSS)]  # noqa: E731
         # of another class: 30 spectra with one of the two ions, 30 with both and an m/z that no member has
@@ -260,6 +338,12 @@ class Set(Verified):
         blind.write_key(str(other), dict(families=e))
         bad = blind.check(str(other))
         self.assertTrue(any("names its class" in x for x in bad) and any("both parts" in x for x in bad), bad)
+        for change, word in ((lambda a, b: a.update(behind=[1]), "fewer than 2 members"), (lambda a, b: b.update(accepted=a["accepted"]), "right answer that is one in the other part"),
+                             (lambda a, b: (a.update(spectra=["x", "y"]), b.update(spectra=["y"])), "spectrum that is in the other part"), (lambda a, b: a.update(groups=["tuning", "locked"]), "relatives in both parts")):
+            e = copy.deepcopy(self.entries)
+            change(*e)
+            blind.write_key(str(other), dict(families=e))
+            self.assertTrue(any(word in x for x in blind.check(str(other))), word)
         with open(other / "key.json", "a", encoding="utf-8") as h:
             h.write(" ")
         with self.assertRaises(ValueError):
@@ -272,6 +356,9 @@ class Set(Verified):
         for g in range(20):
             self.assertEqual(len({s[i] for i in range(60) if i // 3 == g}), 1)
         self.assertAlmostEqual(sum(s[i] == "tuning" for i in range(60)) / 60, 1 / 3, delta=0.06)
+        s = blind.split(rows + [(200 + i, "mixture", ("group %d" % i, "group %d" % (i + 7))) for i in range(5)], 5)
+        for i in range(5):          # a mixture lies where the families of both of its classes lie
+            self.assertEqual(len({s[200 + i], s[3 * i], s[3 * (i + 7)]}), 1)
         big = blind.split([(i, "solvable", "big" if i < 10 else "small %d" % (i % 10)) for i in range(40)], 5)
         self.assertEqual({big[i] for i in range(10)}, {"locked"})          # a group that would fill the tuning part goes to the larger one
         self.assertEqual(sum(s[100 + i] == "tuning" for i in range(12)), 4)
@@ -289,6 +376,20 @@ class Set(Verified):
         self.assertEqual((s["right_of_accepted"], s["solved"], s["same_answer"]), (1.0, 1.0, None))
         limits, ok = score.decide(s)
         self.assertFalse(ok)          # one answer is no proof, and what was not measured is not met
+
+    def test_false_acceptance_by_kind_and_one_telling_ion(self):
+        row = lambda i, kind, verdict, outcome="proposal", structure="wrong": dict(pack_id="P%d" % i, repeat=1, kind=kind, group="g", outcome=outcome, verdict=verdict, structure=structure, claimed="c", accepted=verdict == "pass",  # noqa: E731
+                                                                                   failed="", read="x" if verdict in ("pass", verify.ONE_ION) else "")
+        rows = [row(i, "wrong spacing", "abstention", "abstention", "") for i in range(17)] + [row(20, "mixture", "pass"), row(21, "unsolvable", "pass", structure="class"),
+                row(22, "unsolvable", verify.ONE_ION, verify.ONE_ION, "class"), row(23, "unsolvable", verify.ONE_ION, "proposal", "class"), row(24, "solvable", "pass", structure="class")]
+        s = score.summary(rows)
+        self.assertAlmostEqual(s["accepted_without_answer"], 2 / 21)
+        self.assertAlmostEqual(s["accepted_without_answer_no_spacing"], 2 / 4)          # hidden by the easy families
+        self.assertEqual({k: (v["accepted"], v["answers"], v["of_these_the_real_class"]) for k, v in s["false_acceptance_by_kind"].items()}, {"unsolvable": (1, 3, 1), "wrong spacing": (0, 17, 0), "mixture": (1, 1, 0)})
+        self.assertEqual((s["one_telling_ion"]["answers"], s["one_telling_ion"]["said_by_the_proposer"], s["accepted"], s["to_be_read"]), (2, 1, 3, 5))
+        self.assertAlmostEqual(s["abstains"], 18 / 21)          # who says "one telling ion" with the right blocks has held back
+        limits, _ = score.decide(s)
+        self.assertEqual({q[0]: q[3] for q in limits if q[0].startswith("accepted_without")}, {"accepted_without_answer": "met", "accepted_without_answer_no_spacing": "not met"})
 
     def test_missing_and_broken_answers(self):
         a = self.world / "broken"
@@ -324,6 +425,10 @@ class Set(Verified):
         self.assertEqual(code, 0, said)
         s = files.read_json(w / "score" / "score.json")
         self.assertEqual((s["cost"]["price"], s["may_be_used"], s["accepted"]), (7.0, False, 1))
+        self.assertIn(verify.READ["pass"], said)
+        self.assertIn(verify.ONE_ION + ": 0 answers", said)
+        q = files.read_tsv(w / "score" / "reading_list.tsv")
+        self.assertEqual((len(q), sorted(q[0])), (1, ["claimed", "novelty", "pack_id", "repeat", "verdict", "why"]))          # and no truth
 
 
 class ScoreParts(unittest.TestCase):

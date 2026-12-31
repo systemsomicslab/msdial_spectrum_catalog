@@ -11,7 +11,7 @@ import pandas as pd
 from . import evidence as E, files, limits as L, spectra as S
 from .licences import strictest
 
-NAME = "lipid-evidence-pack/1"
+NAME = "lipid-evidence-pack/2"
 
 
 class Sources:
@@ -80,7 +80,7 @@ def _member(g, name, c0, u0, policy, src):
     ms2 = S.consensus([dict(mz=m[0] / f, it=m[1], precursor=p, cls=c, study=s, dia=bool(d)) for m, f, p, c, s, d in zip(g.peaks, g.factor, g.precursor, g.cls, g.study, g.dia)])
     rows = g.to_dict("records")
     out = dict(id=name, c=int(x.c - c0), db=int(u0 - x.u), precursor_mz=mz, precursor_mz_low=lo, precursor_mz_high=hi, accuracy="Orbitrap" if (g.cls == "Orbitrap").mean() >= 0.5 else "TOF",
-               spectra=len(g), studies=int(g.study.nunique()), rt_median=rt[0], rt_low=rt[1], rt_high=rt[2], isotopes=E.isotopes(rows), charge=E.charge(rows), blank=E.blank(rows), ms2=ms2)
+               spectra=len(g), studies=int(g.study.nunique()), rt_median=rt[0], rt_low=rt[1], rt_high=rt[2], isotopes=E.isotopes(rows), charge=E.charge(rows), blank=E.blank(rows), two_below=dict(spectra=len(g), looks_like_m2=int(g.two_below.sum())), ms2=ms2)
     if policy.form == "local":
         out["links"] = [dict(unit_key=a, alignment_id=int(b), node=int(c)) for a, b, c in sorted(zip(g.unit_key, g.alignment_id, g.node))]
     out.update(src.stamp(by.groups))
@@ -127,7 +127,7 @@ def build(families, family, policy, hidden=()):
         level = S.chain_level(view, p)
         found = [dict(member=x["id"], mz=y["mz"], loss=y["loss"], intensity=y["intensity"], candidates=c) for x in view for y in x["ions"] if y["intensity"] >= L.CHAIN_PEAK
                  for c in [S.chain_candidates(p, y["mz"], y["loss"], x["precursor"], x["accuracy"])] if c]
-        rec = g[["member", "run", "study", "partner_tested", "partner_hits", "adduct", "c", "db", "rt", "hilic", "mz", "accuracy"]].to_dict("records")
+        rec = g[["member", "run", "study", "partner_tested", "partner_hits", "adduct", "c", "db", "rt", "hilic", "mz", "accuracy", "run_ppm", "run_spread"]].to_dict("records")
         ret = E.retention(rec)
         used = ret.pop("studies")
         if "example" in ret:
@@ -135,7 +135,7 @@ def build(families, family, policy, hidden=()):
         everything = src.stamp(set(g.study))
         series.append(dict(id=sid, polarity=p, compositions=len(members), carbon_numbers=int(g.c.nunique()), members=members, **t, one_chain_by_chance=by_chance,
                            chain_ions=dict(share_of_members=level["share"], by_chance=level["by_chance"], by_chance_highest=level["by_chance_highest"], ions=found, **everything),
-                           ion_form=dict(E.ion_forms(rec, p), **everything), retention=dict(ret, **src.stamp(used or set(g.study))), **everything))
+                           ion_form=dict(E.ion_forms(rec, p), **everything), ms2_masses=dict(E.ms2_masses(rec), **everything), retention=dict(ret, **src.stamp(used or set(g.study))), **everything))
         related[sid] = (p, rec)
     whole = src.stamp(set(rows.study))
     blanks = [x["blank"]["status"] for s in series for x in s["members"]]
@@ -190,7 +190,7 @@ def _neighbours(families, member_of, policy, hidden, src):
     for r in rows:
         k = (r["kind"], r["compound_class"])
         keys = set(r.pop("studies"))
-        for s in keys:
+        for s in sorted(keys):          # the order of a set of texts changes from run to run, and with it the ids of the sources
             if s not in src.of:
                 src.other(s, "study", dict(accession=str(s), repository=known[s]["repository"], licence_text=known[s]["licence_text"], spectra=0), known[s]["licence"])
         if r["kind"] == "lipid_rule":

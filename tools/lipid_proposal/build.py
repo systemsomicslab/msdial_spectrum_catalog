@@ -1,12 +1,13 @@
 """Builds the evidence packs of a list of families, in one or more forms.
 
   python tools/lipid_proposal/build.py --data DATA --members MEMBERS.tsv[.gz] --to OUT [--families FAMILIES.tsv] [--pairs PAIRS] [--energies TABLE.tsv ...]
-         [--hidden HIDDEN.tsv] [--forbid WORDS.txt ...] [--forms local shareable shareable:nc_nd ...]
+         [--run-errors ERRORS.tsv] [--hidden HIDDEN.tsv] [--forbid WORDS.txt ...] [--forms local shareable shareable:nc_nd ...]
 
 DATA      folder of tools/lipid_series: nodes.parquet, spec.parquet, runs2.parquet, context.json, runs/
 MEMBERS   family_members.tsv.gz of tools/lipid_series/find.py, or a table with the same columns; all its families are built
 FAMILIES  families.tsv of the same step: rank, false share, nearest class; only for the local form
 PAIRS     pairs of tools/ms2_neighbours with the column adduct (n_edges_pos.parquet, n_edges_neg.parquet)
+ERRORS    table of run_errors.py: measured error of the MS/MS masses of every run. Without it no pack says that its masses are reliable
 HIDDEN    family, classes (separated by |): names that are left out of the neighbours, for a family of a known class that serves as a control
 forms     local: everything. shareable: only spectra of studies that may be passed on, and values computed from them; add :nc_nd for studies under a non-commercial or
           no-derivatives licence, :rule_names for classes that the lipid rules gave, :run_shift for the mass shift of a run. Each addition is a decision of the author.
@@ -29,7 +30,7 @@ from lipid_proposal.licences import LOCAL, shareable  # noqa: E402
 
 SWITCHES = {"nc_nd", "rule_names", "run_shift"}
 COLUMNS = ["family", "form", "pack_id", "made", "why_not", "checksum", "series", "compositions", "carbon_numbers", "spectra", "studies", "constant", "whole", "one_chain", "chain_share", "chain_by_chance", "partner_differences",
-           "retention_runs", "relations", "neighbour_classes", "neighbour_classes_that_support", "in_silico", "blank", "members_with_a_blank", "spectra_with_energy", "bytes"]
+           "retention_runs", "relations", "neighbour_classes", "neighbour_classes_that_support", "in_silico", "ms2_masses", "looks_like_m2", "blank", "members_with_a_blank", "spectra_with_energy", "bytes"]
 
 
 def read_form(text):
@@ -53,6 +54,7 @@ def counts(p):
                 constant=sum(len(x["constant"]) for x in s), whole=sum(len(x["whole"]) for x in s), one_chain=sum(len(x["one_chain"]) for x in s), chain_share=best["chain_ions"]["share_of_members"],
                 chain_by_chance=best["chain_ions"]["by_chance"], partner_differences=sum(len(x["ion_form"]["partners"]) for x in s), retention_runs=sum(x["retention"]["runs"] for x in s), relations=len(p["relations"]),
                 neighbour_classes=len(p.get("neighbours", [])), neighbour_classes_that_support=sum(x["supports"] != "grouping only" for x in p.get("neighbours", [])), in_silico=len(p.get("in_silico", [])),
+                ms2_masses="; ".join(x["ms2_masses"]["status"] for x in s), looks_like_m2=sum(2 * m["two_below"]["looks_like_m2"] >= m["two_below"]["spectra"] for x in s for m in x["members"]),
                 blank=p["blank"]["status"], members_with_a_blank=p["blank"]["members_tested"], spectra_with_energy=sum(x["spectra"] for x in p["occurrence"]["energies"] if x["name"] != "not known"))
 
 
@@ -86,6 +88,7 @@ def main(argv=None):
     q.add_argument("--families")
     q.add_argument("--pairs")
     q.add_argument("--energies", nargs="*", default=[])
+    q.add_argument("--run-errors")
     q.add_argument("--hidden")
     q.add_argument("--forbid", nargs="*", default=[])
     q.add_argument("--forms", nargs="+", default=["local", "shareable", "shareable:nc_nd"])
@@ -95,7 +98,7 @@ def main(argv=None):
     os.makedirs(a.to, exist_ok=True)
     members = pd.read_csv(a.members, sep="\t")
     table = pd.read_csv(a.families, sep="\t").set_index("family") if a.families else None
-    data = inputs.load(a.data, members, table, a.energies, a.pairs, log=lambda *x: print(*x, flush=True))
+    data = inputs.load(a.data, members, table, a.energies, a.pairs, log=lambda *x: print(*x, flush=True), run_errors=pd.read_csv(a.run_errors, sep="\t") if a.run_errors else None)
     table = inputs.study_table(pd.read_parquet(os.path.join(a.data, "runs2.parquet")), files.read_json(os.path.join(a.data, "context.json")))
     files.write_tsv([dict(accession=k, repository=v["repository"], licence_text=v["licence_text"], words="|".join(sorted(v["words"]))) for k, v in sorted(table.items())],
                     ["accession", "repository", "licence_text", "words"], os.path.join(a.to, "studies.tsv"))

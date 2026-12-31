@@ -1,13 +1,13 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
- "$id": "lipid-evidence-pack/1",
+ "$id": "lipid-evidence-pack/2",
  "title": "Evidence pack of one family of lipid-like MS/MS",
  "description": "x-share says what a pack for sharing may hold: never = only the local form; rule_names = only when the policy allows names given by lipid rules. Every other key may be in both forms.",
  "type": "object",
  "additionalProperties": false,
  "required": ["schema", "form", "pack_id", "policy", "limits", "sources", "family", "series", "relations", "occurrence", "blank"],
  "properties": {
-  "schema": {"const": "lipid-evidence-pack/1"},
+  "schema": {"const": "lipid-evidence-pack/2"},
   "form": {
    "enum": ["local", "shareable"]
   },
@@ -365,6 +365,7 @@
     "one_chain_by_chance",
     "chain_ions",
     "ion_form",
+    "ms2_masses",
     "retention",
     "from",
     "licence"
@@ -718,6 +719,34 @@
      },
      "description": "Ions from 5 % whose mass or loss fits a fatty chain. by_chance: the same count at displaced masses."
     },
+    "ms2_masses": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["status", "members", "members_measured", "members_off", "runs", "runs_measured", "runs_off", "median_ppm", "low_ppm", "high_ppm", "from", "licence"],
+     "properties": {
+      "status": {
+       "enum": ["reliable", "shifted", "not measured"]
+      },
+      "members": {"type": "integer", "minimum": 1},
+      "members_measured": {"type": "integer", "minimum": 0},
+      "members_off": {"type": "integer", "minimum": 0},
+      "runs": {"type": "integer", "minimum": 1},
+      "runs_measured": {"type": "integer", "minimum": 0},
+      "runs_off": {"type": "integer", "minimum": 0},
+      "median_ppm": {
+       "type": ["number", "null"]
+      },
+      "low_ppm": {
+       "type": ["number", "null"]
+      },
+      "high_ppm": {
+       "type": ["number", "null"]
+      },
+      "from": {"$ref": "#/$defs/from"},
+      "licence": {"$ref": "#/$defs/licence"}
+     },
+     "description": "Are the fragment masses of this series right? The error of each run was measured on ions of known formula in spectra of known lipids of the same run. reliable: most members come from measured runs inside the limit of a formula. shifted: too many members come from runs outside it, so a right formula can miss its ion here and a wrong one can fit. not measured: nobody knows. The masses of the pack are not corrected."
+    },
     "ion_form": {
      "type": "object",
      "additionalProperties": false,
@@ -926,6 +955,7 @@
     "isotopes",
     "charge",
     "blank",
+    "two_below",
     "ms2",
     "from",
     "licence"
@@ -1001,6 +1031,16 @@
        "type": ["number", "null"]
       }
      }
+    },
+    "two_below": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["spectra", "looks_like_m2"],
+     "properties": {
+      "spectra": {"type": "integer", "minimum": 1},
+      "looks_like_m2": {"type": "integer", "minimum": 0}
+     },
+     "description": "Spectra whose precursor looks like the M+2 peak of another ion: in the same run and at the same time an ion lies 2.0067 (two 13C) below, not 2.0157 (H2), and is at least twice as tall."
     },
     "ms2": {
      "type": "object",

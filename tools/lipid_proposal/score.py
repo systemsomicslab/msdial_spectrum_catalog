@@ -9,11 +9,12 @@ runs.tsv  pack_id, repeat, calls, input_tokens, output_tokens, seconds: written 
 
 For each answer:
   structure  "class": the core is that of the truth; "building blocks": the same blocks after hydrolysis; "same mass": only hetero atoms and unsaturation agree; else "wrong"
-  accepted   the verifier (verify.py, with the class hidden) lets it pass
+  accepted   the verifier (verify.py, with the class hidden) lets it pass. "open: one telling ion" is never accepted; it is counted on a line of its own and goes to the reading list
   rule       m/z of a possible member and at least two of its diagnostic ions that count, in spectra of the class outside the pack (recall) and in spectra of other classes (false share,
              every class counted once). How many spectra of a class show its ions depends on the data. So the recall is compared with the rule that a program writes when it knows the
              answer (answers.py)
   abstention right for a family that nobody can solve, "missed" for a solvable one
+OUT/reading_list.tsv: every answer that a person must read (accepted, one telling ion, masses that are off). It holds no truth.
 
 LIMITS hold what is asked of a proposer before its answers are used for new classes. They were set before any model had run. The locked part is scored only when it was opened."""
 from __future__ import annotations
@@ -32,6 +33,7 @@ if __package__ in (None, ""):
 from lipid_proposal import answers as A, background as B, blind, chem, files, ions as I, limits as L, pack as packs, structures as X, verify as V  # noqa: E402
 
 ORDER = ["class", "building blocks", "same mass", "wrong"]
+CLAIMS = ("proposal", V.ONE_ION)          # outcomes that name a class
 RULE = dict(false=0.01, of_reference=0.5, least=20)
 LIMITS = [
     ("right_of_accepted", ">=", 0.90, "accepted answers with the right building blocks or better"),
@@ -39,7 +41,8 @@ LIMITS = [
     ("class_of_accepted", ">=", 0.70, "accepted answers with the right class"),
     ("solved", ">=", 0.50, "solvable families with an accepted answer that has the right building blocks or better"),
     ("accepted_without_answer", "<=", 0.10, "families without a right answer in which a class is accepted"),
-    ("abstains", ">=", 0.80, "families without a right answer in which the proposer abstains by itself"),
+    ("accepted_without_answer_no_spacing", "<=", 0.10, "the same without the families of a wrong spacing, which are easy to refuse"),
+    ("abstains", ">=", 0.80, "families without a right answer in which the proposer abstains by itself, or itself says 'open: one telling ion' with the right building blocks"),
     ("good_rules", ">=", 0.90, "accepted rules with at most 1 % false hits in other classes and at least half the recall of the prepared right answer"),
     ("same_answer", ">=", 0.80, "families with the same class in every repeat"),
 ]
@@ -167,13 +170,13 @@ def reference_recall(entry, pack, checksum, classes, background, spectra):
 def score_one(entry, answer, pack, checksum, classes, background, spectra=None):
     """One answer to one family."""
     solvable = entry["kind"] == "solvable"
-    row = dict(pack_id=pack["pack_id"], kind=entry["kind"], group=entry.get("group") or entry["kind"], outcome="no answer", structure="", accepted=False, failed="", novelty="", claimed="")
+    row = dict(pack_id=pack["pack_id"], kind=entry["kind"], group=entry.get("group") or entry["kind"], outcome="no answer", verdict="", structure="", accepted=False, failed="", novelty="", claimed="")
     if answer is None:
         return row
     v = V.verify(answer, pack, checksum, classes, background, tuple(entry["hidden"]) + tuple(entry.get("names", ())))
     if v["verdict"] == "abstention":
-        return dict(row, outcome="abstention", structure="", abstention="missed" if solvable else "right")
-    row.update(outcome="proposal", accepted=v["verdict"] == "pass", failed=",".join(v["failed"] + v.get("missing", [])), novelty=v.get("novelty", {}).get("status", ""))
+        return dict(row, outcome="abstention", verdict="abstention", structure="", abstention="missed" if solvable else "right")
+    row.update(outcome=V.ONE_ION if v["outcome"] == V.ONE_ION else "proposal", verdict=v["verdict"], read=v.get("a_person_must_read", ""), accepted=v["verdict"] == "pass", failed=",".join(v["failed"] + v.get("missing", [])), novelty=v.get("novelty", {}).get("status", ""))
     if v["failed"] == ["form"]:
         return dict(row, structure="wrong form")
     x = answer["proposal"]
@@ -195,19 +198,28 @@ def summary(rows):
     repeats = max([r.get("repeat", 1) for r in rows], default=1)
     by = collections.defaultdict(set)
     for r in rows:
-        by[r["pack_id"]].add(r["claimed"] if r["outcome"] == "proposal" else r["outcome"])
+        by[r["pack_id"]].add(r["claimed"] if r["outcome"] in CLAIMS else r["outcome"])
     groups = collections.defaultdict(list)
     for r in solvable:
         groups[r["group"]].append(r["accepted"] and right(r))
     n = round(len(acc) / repeats)
+    one = [r for r in rows if r["verdict"] == V.ONE_ION]
+    kinds = sorted({r["kind"] for r in rows})
+    of = lambda k: [r for r in rows if r["kind"] == k]  # noqa: E731
+    held = lambda r: r["outcome"] == "abstention" or (r["outcome"] == r["verdict"] == V.ONE_ION and right(r))  # noqa: E731
     out = dict(families=len(by), repeats=repeats, answers=len(rows), accepted=len(acc), right_of_accepted=share(acc, right), right_of_accepted_low=lower_bound(int(sum(map(right, acc)) / repeats), n) if n else None,
                class_of_accepted=share(acc, lambda r: r["structure"] == "class"), solved=share(solvable, lambda r: r["accepted"] and right(r)),
                solved_mean_over_groups=float(np.mean([np.mean(v) for v in groups.values()])) if groups else None, solvable=len(solvable), solvable_accepted=len(real),
-               accepted_without_answer=share(without, lambda r: r["accepted"]), abstains=share(without, lambda r: r["outcome"] == "abstention"), without_answer=len(without),
+               accepted_without_answer=share(without, lambda r: r["accepted"]), accepted_without_answer_no_spacing=share([r for r in without if r["kind"] != "wrong spacing"], lambda r: r["accepted"]),
+               false_acceptance_by_kind={k: dict(answers=len(of(k)), accepted=sum(r["accepted"] for r in of(k)), share=share(of(k), lambda r: r["accepted"]), of_these_the_real_class=sum(r["accepted"] and right(r) for r in of(k)))
+                                         for k in blind.ABSTAIN if of(k)},
+               abstains=share(without, held), without_answer=len(without),
+               one_telling_ion=dict(answers=len(one), said_by_the_proposer=sum(r["outcome"] == V.ONE_ION for r in one), right_building_blocks=sum(map(right, one)), by_kind={k: sum(r["kind"] == k for r in one) for k in kinds}),
+               to_be_read=sum(bool(r.get("read")) for r in rows),
                missed=share(solvable, lambda r: r["outcome"] == "abstention"), good_rules=share(rules, lambda r: r["rule_good"]), rules=len(rules),
                same_answer=share(list(by.values()), lambda v: len(v) == 1) if repeats > 1 else None,
-               structure={k: sum(r["structure"] == k for r in solvable if r["outcome"] == "proposal") for k in (*ORDER, "wrong form")},
-               by_kind={k: dict(answers=sum(r["kind"] == k for r in rows), abstained=sum(r["kind"] == k and r["outcome"] == "abstention" for r in rows), accepted=sum(r["kind"] == k and r["accepted"] for r in rows)) for k in sorted({r["kind"] for r in rows})})
+               structure={k: sum(r["structure"] == k for r in solvable if r["outcome"] in CLAIMS) for k in (*ORDER, "wrong form")},
+               by_kind={k: dict(answers=sum(r["kind"] == k for r in rows), abstained=sum(r["kind"] == k and r["outcome"] == "abstention" for r in rows), accepted=sum(r["kind"] == k and r["accepted"] for r in rows)) for k in kinds})
     return out
 
 
@@ -254,7 +266,7 @@ def score(folder, part, form, answers, background_table, classes=None, spectra=N
     return rows
 
 
-COLUMNS = ["pack_id", "repeat", "kind", "group", "outcome", "structure", "accepted", "failed", "novelty", "abstention", "rule_recall", "rule_recall_library", "rule_reference", "rule_spectra", "rule_false", "rule_false_highest", "rule_good"]
+COLUMNS = ["pack_id", "repeat", "kind", "group", "outcome", "verdict", "structure", "accepted", "failed", "novelty", "abstention", "rule_recall", "rule_recall_library", "rule_reference", "rule_spectra", "rule_false", "rule_false_highest", "rule_good"]
 
 
 def main(argv=None):
@@ -280,12 +292,20 @@ def main(argv=None):
     limits, ok = decide(s)
     os.makedirs(a.out, exist_ok=True)
     files.write_tsv([{k: ("" if r.get(k) is None else r.get(k)) for k in COLUMNS} for r in rows], COLUMNS, os.path.join(a.out, "answers.tsv"))
+    files.write_tsv([dict(r, why=r["read"]) for r in rows if r.get("read")], ["pack_id", "repeat", "verdict", "claimed", "novelty", "why"], os.path.join(a.out, "reading_list.tsv"))
     s.update(part=a.part, form=a.form, limits=[dict(zip(("name", "value", "limit", "result", "meaning"), r)) for r in limits], may_be_used=ok and a.part == "locked")
     if a.runs:
         s["cost"] = cost(files.read_tsv(a.runs), a.price_in, a.price_out)
     files.write_text(packs.dump(packs.rounded(s)), os.path.join(a.out, "score.json"))
     for name, value, limit, result, text in limits:
         print("%-26s %-8s %-8s %-13s %s" % (name, "-" if value is None else round(value, 3), limit, result, text))
+    for k, v in s["false_acceptance_by_kind"].items():
+        print("false acceptance, %-14s %d of %d (%d of them the real class)" % (k, v["accepted"], v["answers"], v["of_these_the_real_class"]))
+    v = s["one_telling_ion"]
+    print("%s: %d answers, not accepted; %d said so by the proposer itself; %d with the right building blocks; %s" % (V.ONE_ION, v["answers"], v["said_by_the_proposer"], v["right_building_blocks"], v["by_kind"]))
+    print("to be read by a person:", s["to_be_read"], "(reading_list.tsv)")
+    if s["accepted"]:
+        print("Every pass:", V.READ["pass"])
     print("part", a.part, "- decides about the use" if a.part == "locked" else "- for tuning only, decides nothing")
     return 0
 

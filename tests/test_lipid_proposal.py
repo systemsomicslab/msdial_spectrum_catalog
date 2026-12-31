@@ -20,7 +20,7 @@ except ImportError:
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 try:
-    from lipid_proposal import build, chem, evidence, files, guard, inputs, limits, licences, pack, page, proposal, schema_check, spectra
+    from lipid_proposal import build, chem, evidence, files, guard, inputs, limits, licences, pack, page, proposal, run_errors, schema_check, spectra
 finally:
     sys.path.remove(str(TOOLS))
 
@@ -271,6 +271,56 @@ class Pack(World):
         self.assertEqual(code, 0)
 
 
+class RunMasses(World):
+    """Is a pack able to say whether its MS/MS masses are right?"""
+
+    def packs_with(self, errors, name):
+        t = self.world / (name + ".tsv")
+        pd.DataFrame(errors, columns=["unit_key", "ions", "ppm", "spread"]).to_csv(t, sep="\t", index=False)
+        with mock.patch.object(pd, "read_parquet", from_pickle):
+            code, said = quiet(build.main, self.args + ["--to", str(self.world / name), "--forms", "shareable:nc_nd", "--run-errors", str(t)])
+        self.assertEqual(code, 0, said)
+        r = files.read_tsv(self.world / name / "index.tsv")[0]
+        p = files.read_json(self.world / name / build.folder_of(r["form"]) / (r["pack_id"] + ".json"))
+        return r, p["series"][0]["ms2_masses"]
+
+    def test_the_statement(self):
+        self.assertEqual(self.packs["local"]["series"][0]["ms2_masses"]["status"], "not measured")
+        runs = ["run%02d" % i for i in range(len(STUDIES))]
+        r, s = self.packs_with([(x, 20, 1.0, 0.5) for x in runs], "good")
+        self.assertEqual((r["ms2_masses"], s["status"], s["runs_off"], s["median_ppm"]), ("reliable", "reliable", 0, 1.0))
+        r, s = self.packs_with([(x, 20, 40.0, 0.5) for x in runs], "bad")
+        self.assertEqual((s["status"], s["members_off"], s["median_ppm"]), ("shifted", s["members"], 40.0))
+
+    def test_the_share_of_the_members_decides(self):
+        row = lambda m, run, ppm, spread=1.0: dict(member=m, run=run, accuracy="Orbitrap", run_ppm=ppm, run_spread=spread)  # noqa: E731
+        nan = float("nan")
+        f = lambda rows: evidence.ms2_masses(rows)["status"]  # noqa: E731
+        self.assertEqual(f([row(i, i, 30.0 if i < 4 else 0.0) for i in range(10)]), "reliable")          # an ion can still be in 60 % of the members
+        self.assertEqual(f([row(i, i, 30.0 if i < 5 else 0.0) for i in range(10)]), "shifted")
+        self.assertEqual(f([row(i, i, 0.0, 30.0) for i in range(10)]), "shifted")          # masses that scatter
+        self.assertEqual(f([row(i, i, nan if i < 5 else 0.0) for i in range(10)]), "not measured")
+        self.assertEqual(f([row(i, j, 30.0 if j == 0 else 0.0) for i in range(5) for j in range(3)]), "reliable")          # one of three spectra of a member
+
+    def test_the_partner_two_mass_units_below(self):
+        n = 12
+        h = np.exp(np.random.default_rng(1).normal(10, 1, n))
+        spots = dict(mz=np.array([700.5, 700.5 + 2 * chem.C13, 700.5 + chem.H2, 700.5 + 2 * chem.C13, 700.5 + 2 * chem.C13]), rt=np.array([5.0, 5.01, 5.01, 6.0, 5.02]),
+                     heights=np.array([h, h * 0.1, h * 0.1, h * 0.1, h * 3]))
+        q = dict(evidence.two_below([dict(key=i, spot=i) for i in range(5)], spots, "TOF"))
+        self.assertEqual(q, {0: False, 1: True, 2: False, 3: False, 4: False})          # M; M+2; a member with H2 more; at another time; taller than the ion below
+        spots["heights"][1] = h[::-1] * 0.1
+        self.assertFalse(evidence.two_below([dict(key=1, spot=1)], spots, "TOF")[0][1])          # another height profile
+
+    def test_the_error_of_a_run(self):
+        v = chem.mass("C16H31O2") + chem.ELECTRON
+        s = [(np.array([100.0, v * (1 + 20e-6)]), np.array([5.0, 10.0]))] * 6
+        e = run_errors.errors_of_run(s, -1)
+        self.assertEqual(len(e), 6)
+        self.assertAlmostEqual(run_errors.summary(e)[0], 20.0, places=2)
+        self.assertIsNone(run_errors.summary(e[:4]))
+
+
 class Guard(World):
     def refuse(self, change, policy=None, form="shareable", word=""):
         p = copy.deepcopy(self.packs[form])
@@ -489,7 +539,7 @@ class Parts(unittest.TestCase):
 def stub_proposer(pack_text, answer):
     """Stands in for a proposer: returns a prepared answer for the pack, whatever the pack says."""
     p = json.loads(pack_text)
-    return dict(copy.deepcopy(answer), schema="lipid-class-proposal/1", pack_id=p["pack_id"], pack_checksum=pack.checksum(pack_text), proposer=dict(kind="program", name="stub", version="1"))
+    return dict(copy.deepcopy(answer), schema="lipid-class-proposal/2", pack_id=p["pack_id"], pack_checksum=pack.checksum(pack_text), proposer=dict(kind="program", name="stub", version="1"))
 
 
 def right_answer(p):
@@ -532,7 +582,8 @@ class Proposal(World):
         self.assertTrue(proposal.check(stub_proposer(self.text, dict(outcome="abstention", abstention=dict(reason="do not know", explanation="x"))), self.pack))
 
     def test_wrong_forms(self):
-        self.wrong(lambda p: p["diagnostic"].pop(), "1 items")
+        self.wrong(lambda p: p["diagnostic"].pop(), "fewer than two different ions")
+        self.wrong(lambda p: p["diagnostic"].clear(), "0 items")
         self.wrong(lambda p: p["diagnostic"].__setitem__(1, dict(p["diagnostic"][0], id="D2")), "fewer than two different")
         self.wrong(lambda p: p["diagnostic"][1].update(fixed={"H": 2, "O": 1}), "fewer than two different")          # water says nothing
         self.wrong(lambda p: p["diagnostic"][0].update(pack_items=["K99"]), "tracks that the pack does not hold")

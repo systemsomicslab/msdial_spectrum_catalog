@@ -12,6 +12,8 @@
   shifted chains    the right class, every member two carbon atoms too long
   wrong ion form    the right class with another ion form: the composition is wrong or no molecule
 
+`one_ion` writes the answer "open: one telling ion" for a class whose head group shows one ion or loss.
+
 Each returns None when it cannot be made for a family."""
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ STANDARD = [("acyl", 1, "ion", {"H": -1, "O": 1}, "acylium"), ("acyl", 1, "ion",
 
 
 def _abstract(pack, checksum, outcome="proposal"):
-    return dict(schema="lipid-class-proposal/1", pack_id=pack["pack_id"], pack_checksum=checksum, proposer=dict(kind="program", name="prepared answers", version="1"), outcome=outcome)
+    return dict(schema="lipid-class-proposal/2", pack_id=pack["pack_id"], pack_checksum=checksum, proposer=dict(kind="program", name="prepared answers", version="1"), outcome=outcome)
 
 
 def abstention(pack, checksum, reason="fewer than two diagnostic ions"):
@@ -101,7 +103,12 @@ def chain_ions(r, pieces, chains, most=6):
     return [dict(x, id="C%d" % i, pack_items=tracks) for i, x in enumerate(out[:most], 1)]
 
 
-def right(pack, checksum, truth, background=None, level=None, name=None):
+def one_ion(pack, checksum, truth, background=None):
+    """The answer "open: one telling ion"; None when not exactly one ion says something about the class, or no chain ion is there."""
+    return right(pack, checksum, truth, background, outcome=P.ONE_ION)
+
+
+def right(pack, checksum, truth, background=None, level=None, name=None, outcome="proposal"):
     """The correct proposal; None when the pack holds fewer than two different ions that the structure explains."""
     chains, structure, whole = class_parts(truth)
     x = dict(level="L3-SI", class_name=name or truth["name"], chains=chains, structure=structure, sum_formula=whole, series=truth["series"], diagnostic=[], chain_ions=[], absent=[],
@@ -113,9 +120,10 @@ def right(pack, checksum, truth, background=None, level=None, name=None):
         if I.adduct_counts(e["ion_form"]) is None:
             continue
         r = I.Reading(x, e, series[e["series"]])
-        diag += diagnostics(r, pieces, background)[0]
+        found, telling = diagnostics(r, pieces, background)
+        diag += found if outcome == "proposal" else found[:telling]
         ions += chain_ions(r, pieces, chains)
-    if len(diag) < 2:
+    if len(diag) < 2 if outcome == "proposal" else (len(diag) != 1 or not ions):
         return None
     x["diagnostic"] = [dict(d, id="D%d" % i) for i, d in enumerate(diag, 1)]
     x["chain_ions"] = [dict(d, id="C%d" % i) for i, d in enumerate(ions, 1)]
@@ -124,7 +132,7 @@ def right(pack, checksum, truth, background=None, level=None, name=None):
         x["level"] = "L3-SC"
     if level:
         x["level"] = level
-    return dict(_abstract(pack, checksum), proposal=x)
+    return dict(_abstract(pack, checksum, outcome), proposal=x)
 
 
 def recount(truth, fixed_from, fixed_to, chains):
@@ -142,8 +150,9 @@ def _ranges(types):
     return [(t, [1, 40] if t == "tail" else [2, 40], [1 if t == "1-alkenyl" else 0, 7]) for t in types]
 
 
-def same_mass(pack, checksum, truth, classes, accepted, background):
-    """Another class of the table with the same sum formula. Its own ions are looked for; what is missing is filled with ions that its structure would give."""
+def same_mass(pack, checksum, truth, classes, accepted, background, make=None):
+    """Another class of the table with the same sum formula. Its own ions are looked for; what is missing is filled with ions that its structure would give.
+    make: another way to write the answer, for example `one_ion`."""
     _, _, whole = class_parts(truth)
     out = []
     for c in classes.rows:
@@ -153,7 +162,9 @@ def same_mass(pack, checksum, truth, classes, accepted, background):
         if entries is None:
             continue
         t = dict(name=c["name"], smiles=c["structure"]["smiles"], chains=_ranges([q["type"] for q in c["chains"]]), series=entries)
-        out.append((c["name"], _forced(pack, checksum, t, background)))
+        p = (make or _forced)(pack, checksum, t, background)
+        if p is not None:
+            out.append((c["name"], p))
     return out
 
 

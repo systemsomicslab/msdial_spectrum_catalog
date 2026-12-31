@@ -31,6 +31,10 @@ LEAST_DBE = {"ion": -0.5, "loss": -2.0}
 PRINTED_FORMULAS = 300
 NEIGHBOUR_MZ = 400.0
 BLANK_LEVEL = 1 / 3
+RUN_ERROR = {k: v[1] for k, v in FORMULA_ION.items()}          # ppm: a run whose MS/MS masses are off by more than the limit of a formula cannot carry one
+RUN_IONS = 5                                     # ions of known formula that a run must show before its error counts as measured
+OFF = 1 - SHARE_OF_MEMBERS                       # when more members than this are off, an ion can be missing from the share of the members that it needs
+TWO_BELOW, TWO_BELOW_HEIGHT = 0.5, 0.5           # share of the spectra of a member; the M+2 of a lipid is at most half as tall as its M
 
 
 def accuracy(instrument_class):
@@ -50,4 +54,4 @@ def written():
     """The limits as they stand in a pack."""
     return {"same_fragment_in_spectra": SPECTRA, "same_fragment_in_members": MEMBERS, "same_loss_in_members": LOSSES, "formula_of_an_ion": FORMULA_ION, "formula_of_a_loss": FORMULA_LOSS,
             "least_peak": LEAST_PEAK, "share_of_spectra": SHARE_OF_SPECTRA, "share_of_members": SHARE_OF_MEMBERS, "least_members": LEAST_MEMBERS, "steps_of_a_track": [CARBON_STEPS, HYDROGEN_STEPS], "outside_the_common_position": round(OUTSIDE, 3), "track_peak": TRACK_PEAK, "chain_peak": CHAIN_PEAK,
-            "elements": ELEMENTS, "correlation": CORRELATION, "files": FILES, "same_time_min": SAME_TIME, "blank_level": round(BLANK_LEVEL, 3)}
+            "elements": ELEMENTS, "correlation": CORRELATION, "files": FILES, "same_time_min": SAME_TIME, "blank_level": round(BLANK_LEVEL, 3), "run_error_ppm": RUN_ERROR, "members_off": round(OFF, 3)}

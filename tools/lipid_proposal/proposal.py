@@ -16,6 +16,7 @@ if __package__ in (None, ""):
 from lipid_proposal import chem, files, pack as packs, schema_check  # noqa: E402
 
 ETHER = {"alkyl", "1-alkenyl"}
+ONE_ION = "open: one telling ion"          # the outcome of a class with one ion or loss of its head group and chain ions
 SMALL = {chem.write_formula(chem.read_formula(f)) for f in ("H2O", "H4O2", "H6O3", "NH3", "NH5O", "NH7O2", "CO", "CO2", "CH2O2", "CH2O3", "CH3", "CH4", "C2H4", "CH4O", "H2", "C2H4O2")}
 
 
@@ -59,7 +60,7 @@ def check(p, pack=None, checksum=None):
     out = schema_check.errors(p, schema_check.load("proposal.schema.json"))
     if out:
         return out
-    if (p["outcome"] == "proposal") == ("abstention" in p):
+    if (p["outcome"] == "abstention") == ("proposal" in p) or ("abstention" in p) == ("proposal" in p):
         return ["$: holds a proposal and an abstention"]
     if pack is not None:
         if p["pack_id"] != pack["pack_id"]:
@@ -101,7 +102,12 @@ def check(p, pack=None, checksum=None):
     # two diagnostic ions that are not the same ion twice, and not only losses that most compounds show
     kinds = {(i["kind"], chem.write_formula(i["fixed"]), tuple(sorted(i["chains"]))) for i in x["diagnostic"]}
     telling = {k for k in kinds if k[2] or k[0] == "ion" or k[1] not in SMALL}
-    if len(telling) < 2:
+    if p["outcome"] == ONE_ION:
+        if not telling:
+            out.append("$.proposal.diagnostic: no ion that says something about the class")
+        if not x["chain_ions"]:
+            out.append("$.proposal.chain_ions: one telling ion is worth reading only together with chain ions")
+    elif len(telling) < 2:
         out.append("$.proposal.diagnostic: fewer than two different ions that say something about the class")
     # an ether needs an ion of its chain: the sum formula alone is that of an ester with one carbon and one oxygen moved
     for k, c in chains.items():

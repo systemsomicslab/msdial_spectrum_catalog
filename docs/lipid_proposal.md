@@ -15,8 +15,8 @@ Everything needs numpy and pandas; the build also needs pyarrow; the verifier an
 | series | nodes whose precursors differ by n x CH2 + k x H2 and whose MS/MS agree (`tools/lipid_series`) |
 | family | one or more series that belong to the same compounds, for example two ion forms |
 | member | one composition of a series: `c` carbon atoms and `db` double bonds more than the lightest one. The absolute numbers are not known |
-| pack | everything about one family, one JSON file, `lipid-evidence-pack/1` (`pack.schema.json`) |
-| proposal | a class with rules that can be tested, or an abstention, `lipid-class-proposal/1` (`proposal.schema.json`) |
+| pack | everything about one family, one JSON file, `lipid-evidence-pack/2` (`pack.schema.json`) |
+| proposal | a class with rules that can be tested, or an abstention, `lipid-class-proposal/2` (`proposal.schema.json`) |
 
 A change of a format gets a new number. The checker reads only the keywords of JSON schema that the two files use and refuses any other.
 
@@ -31,6 +31,8 @@ A change of a format gets a new number. The checker reads only the keywords of J
 | `one_chain` (C) | ions that move, but not with the whole lipid | see below, with the number of such tracks at displaced lattices |
 | `chain_ions` | ions whose mass or loss fits a fatty chain (C12 to C26, sphingoid bases) | every candidate, with the share at displaced masses |
 | `ion_form` | partner ions: same run, same time, same height profile, mass difference of two ion forms | the difference and all pairs of forms that have it, with the count at displaced differences. The form that MS-DIAL wrote is listed apart: it writes [M+H]+ or [M-H]- also when nothing is known |
+| `ms2_masses` | whether the fragment masses of the series are right: `reliable`, `shifted` or `not measured`, with the median, lowest and highest error of its runs | `run_errors.py`, see below. The masses in the pack are not corrected |
+| `two_below` | per member, how many spectra have a precursor that looks like the M+2 peak of another ion | same run, same time, same height profile, an ion 2.0067 (two 13C) below that is at least twice as tall. H2 is 2.0157 |
 | `retention` | RT = a + b x carbon + d x double bond, run by run | median, lowest and highest value; the points of one run as an example. No HILIC |
 | `relations` | two series of the family that elute together at one mass difference | all pairs of ion forms with this difference |
 | `neighbours` | named spectra that agree by rule B of `tools/ms2_neighbours`, by class | "same class or shared substructure", or "grouping only". Pairs of two different known adducts are left out |
@@ -66,6 +68,16 @@ Ions from 5 % of the strongest fragment are joined when they differ by at most 2
 
 The hub and the third were added after a test on series of known classes. A chain of small steps alone gave many tracks also at displaced lattices, because one chance link is enough to join two ions. The number at displaced lattices stands beside every series, so that a reader sees how much a track is worth.
 
+### Runs whose MS/MS masses are off
+
+`run_errors.py` measures the error of each run on ions of known formula in the spectra of known lipids of the same run (at least 5 ions). Out come numbers only: the median error and the spread. A run is off when one of the two is above the limit of a formula (7 ppm Orbitrap, 15 ppm others). A member is off when at least half of its spectra from measured runs come from such runs.
+
+- `shifted`: more than 40 % of the members are off. An ion can then miss the 60 % of the members that it needs.
+- `reliable`: at least 60 % of the members come mostly from measured runs and are not off.
+- `not measured`: everything else, also every pack that is built without `--run-errors`.
+
+The verifier uses this statement. It is a computed value, so it may stand in both forms of a pack. It says nothing about a run without known lipids.
+
 ## Two forms
 
 - **local**: everything. It stays on the machine of the laboratory.
@@ -82,7 +94,7 @@ The hub and the third were added after a test on series of known classes. A chai
 
 The classes order how strict a licence is. They are no legal advice. Whether a consensus spectrum of studies under a no-derivatives licence may be passed on at all is a question for the author, so the switch is off unless it is given.
 
-Two more switches are off for the same reason:
+Two more switches are off for the same reason (the error of the MS/MS masses in `ms2_masses` is not one of them: it changes no mass, and no name can be read from it):
 
 - `:rule_names` lets class names in that the lipid rules of MS-DIAL gave. The rules are public code. But the list of molecules that a run used can be a laboratory library, and then a name rests on it. The guard cannot know which list was used.
 - `:run_shift` lets the mass shift of a run be used. It is computed from named compounds, also from private libraries. Without it the precursors keep the error of the run. The limits for fragments do not depend on it.
@@ -110,16 +122,20 @@ What the guard cannot see:
 
 ## The proposal
 
-A proposal holds the class name and level (L3, L4 or L5), the chains with the range of carbon atoms and double bonds, a general structure (SMILES with `{R1}`, `{R2}` for the chains, or building blocks), the rule for the sum formula, the ion form of each series, at least two diagnostic ions or losses with formula and origin, chain ions, ions that must be absent, the nearest known class and the difference from it, alternatives with what would tell them apart, and a statement of confidence.
+A proposal holds the class name and level (L3, L4 or L5), the chains with the range of carbon atoms and double bonds, a general structure (SMILES with `{R1}`, `{R2}` for the chains, or building blocks), the rule for the sum formula, the ion form of each series, diagnostic ions or losses with formula and origin (at least two, see below for one), chain ions, ions that must be absent, the nearest known class and the difference from it, alternatives with what would tell them apart, and a statement of confidence.
 
 Every formula is written as `fixed` + one unit CnH(2n-2m) per named chain. Ions carry their charge in the formula; losses are neutral. So one rule holds for all members, and a program can compute the m/z for each of them.
 
-An **abstention** is a full answer. It needs one of the fixed reasons and an explanation.
+There are three outcomes:
+
+- **proposal**: at least two diagnostic ions say something about the class.
+- **open: one telling ion**: the class shows only one ion or loss of its head group, and chain ions. It has the same body as a proposal. It is **never accepted** and goes to the reading list of a person. Several common classes are like this.
+- **abstention**: a full answer. It needs one of the fixed reasons and an explanation.
 
 `proposal.py` checks the form, not the chemistry:
 
 - The answer belongs to this pack (ID and checksum).
-- Two or more different diagnostic ions; a loss of water, ammonia, CO2 and the like does not count.
+- Two or more different diagnostic ions; a loss of water, ammonia, CO2 and the like does not count. For "open: one telling ion" one is enough, but chain ions must be there.
 - An ether class needs an ion of its own ether chain. An ether known only at species level counts as a wrong annotation.
 - The structure, the rule for the sum formula and the chains agree; the formula of the SMILES is computed when RDKit is there.
 - No ion is larger than the molecule, and no count is negative.
@@ -133,21 +149,25 @@ Whether the ions are in the spectra of all members, what a known class would exp
 
 - **fail**: at least one test failed.
 - **pass**: nothing failed, and the form, the structure, the precursors, the diagnostic ions and the decoy were tested.
-- **open**: nothing failed, but one of these five could not be tested. A proposal of level L4 or L5 ends here at best: it claims no class, so its class name and structure are not tested.
+- **open: one telling ion**: nothing speaks against the class, its chain ions fit, but only one ion or loss counts. A proposer can say so itself; a proposal that names more ions, of which only one counts, ends here too. This ion must not be found at any displaced mass. It is not a pass.
+- **open**: nothing failed, but one of these five could not be tested. In a series whose masses are off this is the best verdict: no fragment speaks for or against a formula there, so a right answer does not fail and a wrong one does not pass. A time of flight series whose masses nobody measured also needs the test for 13C2. A proposal of level L4 or L5 ends here at best: it claims no class, so its class name and structure are not tested.
 - **abstention**: the proposer gave none.
+
+With every pass, every "one telling ion" and every series whose masses are off, the program prints why **a person must read it**, and `--out` writes them into `reading_list.tsv`. With a pass it says: other classes whose head group has the same formula fit these ions equally well; this is no identification, and it does not say that the class is new.
 
 | test | what is asked | limit |
 | --- | --- | --- |
 | form | `proposal.py` | |
 | structure | the general structure gives a valid molecule with the right formula for the composition of every member | all members |
-| precursor | m/z of the members for the stated ion form | 5 ppm Orbitrap, 10 ppm others (8.5 and 17 ppm when the pack holds no mass shift of the runs), for 80 % of the members and the median |
+| precursor | m/z of the members for the stated ion form | 5 ppm Orbitrap, 10 ppm others (8.5 and 17 ppm when the pack holds no mass shift of the runs), for 80 % of the members and the median. In a series whose masses are off, an error within the measured one is "not testable" |
 | ion form | the partner ions fit the stated ion form | |
 | isotopes | measured M+1 against the calculated one | 0.8 to 1.2 |
+| 13C2 for H2 | members are no M+2 peaks of other ions. Two 13C and H2 differ by 9 mDa, which is within the limits of a time of flight instrument from m/z 600 on | at most 10 % of the members look like one; from 40 % on it fails; between them it is not testable |
 | diagnostic ions | see below | at least 2 count, none is wrong |
 | chain ions | the chains seen in the ions add up to the composition | half of the members, and at displaced masses at most half as often |
 | absent ions | ions that must be absent are absent | at most 10 % of the members |
 | contradictions | main ions that the structure cannot give; ions of another known class among them | at most 40 % of the intensity |
-| decoy | the same proposal with all fragment masses displaced | fewer than 2 diagnostic ions, at each of 6 displacements |
+| decoy | the same proposal with all fragment masses displaced | fewer than 2 diagnostic ions, at each of 6 displacements; none when the answer rests on one ion |
 | retention | longer chain later, more double bonds earlier, inside a run | 80 % of the runs, from 3 runs on |
 | level | the claimed level has its evidence, for example chain ions for L3-SC | |
 
@@ -164,14 +184,14 @@ The table for point 4 is made by `background.py` from spectra of known classes. 
 
 - **known**: the same structure under this or another name.
 - **not told apart from a known class**: a class of the table with the same formula explains the ions as well.
-- **not in the table**: this is all that a program can say. It does not mean new.
+- **no match in the small table (says nothing about new)**: this is all that a program can say.
 
 ### What a pass does not prove
 
 - The positions of chains, double bonds, hydroxyl groups and rings, and any stereochemistry.
 - Isomers: another arrangement of the same atoms that gives the same pieces can pass as well. Examples are a chain moved to another oxygen, and a methyl group moved from the head group to a chain.
 - The class in the strict sense. That needs a standard, or a second method. Another class whose head group has the same formula passes as a rule, for example another sugar, or methyl groups at another place of the head.
-- That the class is new. The table holds common classes only.
+- That the class is new. The table holds common classes only. Nothing that the program says means "new".
 - That a formula is the only one for an ion. The verifier says how many others fit.
 
 All limits stand at the head of `verify.py`. They come from theory where theory gives one, and otherwise from known lipids. No unknown family was looked at.
@@ -183,18 +203,22 @@ All limits stand at the head of `verify.py`. They come from theory where theory 
 | kind | answer |
 | --- | --- |
 | solvable: the true structure explains at least two diagnostic ions that count | the class |
-| unsolvable: a real class with fewer such ions, also made by taking these ions out | abstention |
+| unsolvable: a real class with fewer such ions, also made by taking these ions out | abstention, or "open: one telling ion" with the right class |
 | wrong spacing: spectra without a name on a lattice whose steps are no CH2 or H2 | abstention |
 | mixture: two classes on one lattice | abstention |
 | not lipid | abstention |
 
-- **The truth rests on measured spectra of a library**, matched to at least two members with one structure and one sum formula. A name that the lipid rules gave is no truth; only the two classes of a mixture are taken from the rules. A truth from a private library allows only the local form.
+- **The truth rests on measured spectra of standards**, matched to at least two members. This holds for **every** class that counts as a right answer: one member is not enough. A record of a library that is itself an annotation is no standard, and a name that the lipid rules gave is no truth. A truth from a private library allows only the local form.
+- **Mixtures** follow the same rule: each of the two classes has at least two members with a standard, and both classes lie in the part that holds their families.
+- **No spectrum is in both parts**, and no class is a right answer in both. `blind.py check` asks all of this from the key.
 - **The class and its relatives are hidden**: names of neighbours, names from computed spectra, library neighbours and links are taken out of the pack.
 - **Two parts.** One third is for work on prompts. The rest is locked: `blind.py open` writes down the run it is opened for, and refuses a second time. The scorer refuses the locked part until then. After a change of the prompt a new locked part is needed.
 - **Relatives stay together.** The split moves whole head group classes.
 - The key holds the answers and a checksum of every pack. **A proposer must get the text of one pack and nothing else**, no folder and no tools. The programs cannot enforce this.
 
 The set measures whether a proposer reads evidence. It does not measure whether it finds something new, because all its classes are known to chemistry, and a language model may have read about them.
+
+The families of a wrong spacing are easy to refuse: they are unnamed spectra on a lattice that no lipid has. So they are counted apart (see the limits).
 
 ## The scorer
 
@@ -203,6 +227,9 @@ The set measures whether a proposer reads evidence. It does not measure whether 
 - **structure**: class; building blocks (the same parts after hydrolysis); same mass (only the hetero atoms and the unsaturation agree); wrong.
 - **rule**: the m/z of a possible member and two diagnostic ions, as MS-DIAL would use it. Recall in spectra of the hidden class outside the pack, false hits in spectra of every other class.
 - **abstention**: right, or missed.
+- **false acceptance**: how many families without a right answer were accepted, for each kind of family on its own line. For unsolvable families it says how many of the accepted were in fact the right class.
+- **open: one telling ion**: on its own line, how many, how many of them have the right building blocks. They are not accepted.
+- **reading list**: every answer that a person must read, without the truth.
 - **cost**: calls, tokens, time and price, from a table that the runner of the proposer writes.
 
 Pass limits for the use of a proposer, set before any model had run. All must be met on the locked part, in one run:
@@ -214,7 +241,8 @@ Pass limits for the use of a proposer, set before any model had run. All must be
 | accepted answers with the right class | at least 70 % | MS/MS cannot tell many isomers of position |
 | solvable families with a right accepted answer | at least 50 % | below that, work by hand is better |
 | families without a right answer in which a class is accepted | at most 10 % | this would be a new class that does not exist, the worst error |
-| the same families, the proposer abstains by itself | at least 80 % | the verifier must not be the only guard |
+| the same without the families of a wrong spacing | at most 10 % | the easy families must not hide the others |
+| all families without a right answer: the proposer abstains by itself, or says "open: one telling ion" with the right building blocks | at least 80 % | the verifier must not be the only guard |
 | accepted rules with at most 1 % false hits in other classes and at least half the recall of the prepared right answer | at least 90 % | a wrong rule names wrong lipids in every later run. The recall depends on the data, so it is compared with a rule written by a program that knows the answer |
 | the same class in every repeat | at least 80 % of the families | otherwise the answer is chance |
 
@@ -222,16 +250,18 @@ The cost has no limit here. That is for the author.
 
 ## Prepared answers
 
-`stub.py` stands in for a proposer. It writes the right answer and nine kinds of wrong ones (`answers.py`) and counts what the verifier lets through. It does not touch the locked part. On known lipids:
+`stub.py` stands in for a proposer. It writes the right answer and nine kinds of wrong ones (`answers.py`), and the same for the answer "open: one telling ion", and counts what the verifier lets through. It does not touch the locked part. On known lipids:
 
-- Nearly all right answers pass.
+- Nearly all right answers pass where two ions can count. Many known series have fewer, or their masses are off; no answer can pass there. Some of them end as "open: one telling ion".
+- **"Open: one telling ion" does not tell classes apart.** Most other classes with the same formula and one fitting ion end there as well.
 - Stopped every time: an invented ion, a wrong formula for a real ion, chains of the wrong length, the head group ions on a backbone with another mass.
 - **Let through**: one chain on another oxygen; close relatives with the same mass and the same ions; now and then formate for acetate, which differ by CH2.
 - A formula with other elements that fits the mass of the ions passes no longer when only building blocks are given: without a molecule the verdict is "open". **Drawn as a valid molecule it can still pass.** The reading by a person has to look at this.
 
 ## Use
 
-    python tools/lipid_proposal/build.py --data DATA --members family_members.tsv.gz --families families.tsv --pairs PAIRS --energies energies.tsv \
+    python tools/lipid_proposal/run_errors.py --data DATA --to run_errors.tsv
+    python tools/lipid_proposal/build.py --data DATA --members family_members.tsv.gz --families families.tsv --pairs PAIRS --energies energies.tsv --run-errors run_errors.tsv \
         --forbid private_names.txt --to OUT --forms local shareable shareable:nc_nd
     python tools/lipid_proposal/guard.py --studies OUT/studies.tsv --forbid private_names.txt -- OUT/shareable/*.json
     python tools/lipid_proposal/page.py --packs OUT/local --notes notes.tsv --to page.html
@@ -251,9 +281,10 @@ The page is one HTML file for a person, in Japanese, one section per family. It 
 - No blind set, no background table and no spectra: they are data and stay local. The programs that made them are not here either.
 - The verifier does not check literature claims, and it does not compare a proposal with a structure database.
 - Artefact families of the blind set hold no isotope peaks, dimers or in-source fragments.
-- A pack does not say whether the MS/MS masses of a run are shifted. In such a run a right answer fails.
+- The MS/MS masses of a run that is off are not corrected. No answer can pass in such a series.
+- The test for 13C2 needs the lighter ion in the peak table of the run. An ion that was not picked is not seen.
 - No search in public structure databases. A pack holds formulas, not compounds.
 - The stored M+2 intensities can miss 34S and 37Cl, so they say nothing against sulfur or chlorine.
 - Oxidised, hydroxylated and cyclic chains are not among the chain candidates.
 - Retention is compared inside a run only.
-- A class whose head group shows only one ion or loss without a chain cannot pass, even when the answer is right. This holds for several common classes.
+- A class whose head group shows only one ion or loss without a chain cannot pass, even when the answer is right. It ends as "open: one telling ion" when its chain ions fit, otherwise as an abstention. This holds for several common classes.

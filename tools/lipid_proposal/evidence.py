@@ -76,6 +76,41 @@ def ion_forms(rows, polarity):
                 given_by_msdial=[dict(form=k, spectra=v) for k, v in sorted(given.items(), key=lambda x: (-x[1], x[0]))])
 
 
+def two_below(rows, spots, accuracy):
+    """Is the precursor the M+2 peak of another ion? In the same run, at the same time, an ion lies 13C2 (2.0067) below, not H2 (2.0157), it is at least twice as tall, and with
+    enough files both have one height profile. rows: list of dict(key, spot); spots: dict(mz, rt, heights without blanks). Returns [(key, bool)]."""
+    out = []
+    for r in rows:
+        i = r["spot"]
+        near = np.flatnonzero((np.abs(spots["rt"] - spots["rt"][i]) <= L.SAME_TIME) & (np.abs(spots["mz"][i] - spots["mz"] - 2 * chem.C13) <= pair_tolerance(spots["mz"][i], accuracy)))
+        hit = False
+        for j in near:
+            a, b = spots["heights"][i], spots["heights"][j]
+            k = (a > 0) & (b > 0)
+            c = correlation(a, b)
+            hit |= bool(k.any() and np.median(a[k] / b[k]) <= L.TWO_BELOW_HEIGHT and (np.isnan(c) or c >= L.CORRELATION))
+        out.append((r["key"], hit))
+    return out
+
+
+# ------------------------------------------------------------------ are the MS/MS masses of the runs right?
+def ms2_masses(rows):
+    """rows: list of dict(member, run, accuracy, run_ppm, run_spread), the last two nan when the run was not measured (run_errors.py). One statement for a series.
+
+    A run is off when its error or its spread is above the limit of a formula. A member is off when at least half of its spectra from measured runs come from such runs."""
+    d = pd.DataFrame([{k: r[k] for k in ("member", "run", "accuracy", "run_ppm", "run_spread")} for r in rows])
+    d["measured"] = np.isfinite(d.run_ppm.astype(float))
+    d["off"] = d.measured & ((d.run_ppm.abs() > d.accuracy.map(L.RUN_ERROR)) | (d.run_spread > d.accuracy.map(L.RUN_ERROR)))
+    m = d.groupby("member").agg(n=("measured", "size"), measured=("measured", "sum"), off=("off", "sum"))
+    off = (m.off > 0) & (m.off >= 0.5 * m.measured)
+    known = (m.measured >= 0.5 * m.n) & ~off
+    runs = d.drop_duplicates("run")
+    ppm = runs.run_ppm[runs.measured].to_numpy(float)
+    status = "shifted" if off.mean() > L.OFF + 1e-9 else "reliable" if known.mean() >= L.SHARE_OF_MEMBERS - 1e-9 else "not measured"
+    return dict(status=status, members=len(m), members_measured=int((m.measured >= 0.5 * m.n).sum()), members_off=int(off.sum()), runs=len(runs), runs_measured=len(ppm), runs_off=int(runs.off.sum()),
+                median_ppm=number(np.median(ppm), 1) if len(ppm) else None, low_ppm=number(ppm.min(), 1) if len(ppm) else None, high_ppm=number(ppm.max(), 1) if len(ppm) else None)
+
+
 # ------------------------------------------------------------------ single members
 def isotopes(rows):
     """Median MS1 isotope ratios of the member, and the carbon number that M+1 would mean if only carbon counted."""

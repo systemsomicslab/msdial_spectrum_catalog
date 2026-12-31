@@ -10,8 +10,11 @@ A set is a folder:
   key.sha256                     checksum of the key, written with the set
   opened.json                    when, and for which run, the locked part was opened. The scorer asks for it
 
-Kinds of families: "solvable" (the right structure explains at least two ions that count, see verify.py), "unsolvable" (a lipid class, but fewer such ions), "wrong spacing" (chance
+Kinds of families: "solvable" (the right structure explains at least two ions that count, see verify.py; ions of a series whose masses are off do not count), "unsolvable" (a lipid class, but fewer such ions), "wrong spacing" (chance
 lattices), "mixture" (two classes on one lattice), "not lipid". A proposer must answer the first and abstain from the others.
+
+A class is a right answer only when at least LEAST_BEHIND members of the pack have a measured spectrum of it. The classes of a mixture lie in the part that holds the families of these
+classes, and no spectrum is in both parts. `check` asks all of this from the key.
 
 Names, structures of the library, computed structures and links to the source data are taken out of the packs (`neutral`); lipid names of neighbours stay when they are no relatives.
 Whole groups of relatives go to one part (`split`): a prompt that was tuned on one N-acyl amino acid has seen the others."""
@@ -30,6 +33,7 @@ if __package__ in (None, ""):
 from lipid_proposal import files, guard, pack as packs  # noqa: E402
 
 TUNING_SHARE = 1 / 3
+LEAST_BEHIND = 2          # members of a pack with a measured spectrum of a class, before this class counts as a right answer
 ABSTAIN = ("unsolvable", "wrong spacing", "mixture", "not lipid")
 
 
@@ -55,9 +59,21 @@ def leaks(pack, words):
 
 
 def split(rows, seed, share=TUNING_SHARE, tries=5000):
-    """rows: [(id, kind, group of relatives)]. {id: 'tuning' or 'locked'}. Whole groups stay together. Of many random ways the one is taken that comes nearest to `share` for every kind and
-    in which no group fills a part; only kinds and groups are looked at. Families without a group are shared out by kind."""
+    """rows: [(id, kind, group of relatives, or a tuple of groups for a mixture)]. {id: 'tuning' or 'locked'}. Whole groups stay together, and a mixture ties its groups
+    together. Of many random ways the one is taken that comes nearest to `share` for every kind and in which no group fills a part; only kinds and groups are looked at. Families without a
+    group are shared out by kind."""
     rng, groups = random.Random(seed), {}
+    tied = {}
+
+    def top(g):
+        while tied.get(g, g) != g:
+            g = tied[g]
+        return g
+    for _, _, g in rows:
+        for other in g[1:] if isinstance(g, tuple) else ():
+            a, b = sorted((top(g[0]), top(other)))
+            tied[b] = a
+    rows = [(i, k, top(g[0] if isinstance(g, tuple) else g) if g else g) for i, k, g in rows]
     for i, kind, g in rows:
         if g:
             groups.setdefault(g, []).append((i, kind))
@@ -103,7 +119,7 @@ def pack_path(folder, entry, form):
 
 def check(folder):
     """List of what is wrong with a set."""
-    out, seen = [], {}
+    out, seen, answer, where = [], {}, {}, {}
     for e in read_key(folder)["families"]:
         for form, q in e["packs"].items():
             path = pack_path(folder, e, form)
@@ -117,9 +133,17 @@ def check(folder):
             if p != neutral(p):
                 out.append(f"{q['pack_id']} {form}: holds names of a library, computed structures or links")
             out += [f"{q['pack_id']} {form}: names its class at {x}" for x in leaks(p, e.get("words", []))]
-        g = e.get("group")
-        if g and seen.setdefault(g, e["part"]) != e["part"]:
-            out.append(f"relatives in both parts: {g}")
+        for g in [*e.get("groups", []), e.get("group")]:
+            if g and seen.setdefault(g, e["part"]) != e["part"]:
+                out.append(f"relatives in both parts: {g}")
+        for c in e.get("accepted", []):
+            if answer.setdefault(c, e["part"]) != e["part"]:
+                out.append(f"family {e['family']}: a right answer that is one in the other part too")
+        if "behind" in e and (len(e["behind"]) != len(e.get("accepted", [])) or any(n < LEAST_BEHIND for n in e["behind"])):
+            out.append(f"family {e['family']}: a right answer with fewer than {LEAST_BEHIND} members behind it")
+        for x in e.get("spectra", []):
+            if where.setdefault(x, e["part"]) != e["part"]:
+                out.append(f"family {e['family']}: a spectrum that is in the other part too")
     return out
 
 

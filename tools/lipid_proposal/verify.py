@@ -2,12 +2,15 @@
 
   python tools/lipid_proposal/verify.py --pack PACK.json --background background.parquet [--classes classes.tsv] [--hidden CLASS|CLASS] [--out FOLDER] [--short] PROPOSAL.json ...
 
-Every test answers "pass", "fail" or "not testable", with numbers and a reason. A proposal passes when no test fails and every test in NEEDED passes.
-What a pass does not prove stands in the answer (`does_not_prove`). Whether MS-DIAL knows the class already is said apart from the evidence (`novelty`).
+Every test answers "pass", "fail" or "not testable" (the diagnostic ions also "one ion"), with numbers and a reason. A proposal passes when no test fails and every test in NEEDED passes.
+"open: one telling ion" is a verdict of its own: nothing speaks against the class, its chain ions fit, but only one ion or loss says something about its head group. It is not a pass.
+What a pass does not prove stands in the answer (`does_not_prove`), and with every pass the text `a_person_must_read`. Whether MS-DIAL knows the class already is said apart from the
+evidence (`novelty`). Nothing that this program says means that a class is new.
 
 --background  table of background.py; without it nobody can say which ions are common, and no proposal passes
 --hidden      classes that are treated as unknown (blind test): left out of the background and of the comparison with known classes
 --short       only the names of the tests and their results. The long answer can hold names of known classes that rest on private data: do not give it to a model
+--out         also writes reading_list.tsv: the answers that a person must read
 Exit code 0: every proposal passes; 2: at least one does not."""
 from __future__ import annotations
 
@@ -21,14 +24,20 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from lipid_proposal import background as B, files, ions as I, limits as L, pack as packs, proposal as P, structures as X  # noqa: E402
 
-NAME = "lipid-verification/1"
+NAME = "lipid-verification/2"
 NEEDED = ("form", "structure", "precursor", "diagnostic ions", "decoy")
+ISOTOPE = "13C2 for H2"                # needed as well in a time of flight series whose masses nobody measured
+ONE_ION = P.ONE_ION
+READ = {"pass": "Other classes whose head group has the same formula fit these ions equally well. This is no identification, and it does not say that the class is new. A person must read it before the class is named.",
+        ONE_ION: "Only one ion or loss says something about the head group, and other classes can share it. This is not accepted. A person must read it.",
+        "shifted": "The MS/MS masses of these runs are off by more than the limit of a formula, so no test of the fragments could be made. This is not accepted. A person must read it."}
+NO_MATCH = "no match in the small table (says nothing about new)"
 PPM = {True: {"Orbitrap": 5.0, "TOF": 10.0}, False: {"Orbitrap": 8.5, "TOF": 17.0}}          # with and without the mass shift of the run
 PRECURSOR_SHARE = 0.8
 COMMON = 0.10                          # mean share over the known classes, at the strength that the ion has here
 COUNTING = 2                           # diagnostic ions that count
 CHAIN_SHARE, CHANCE = 0.5, 0.5         # members whose chains are explained; share at displaced masses against it
-ABSENT = 0.10
+ABSENT = 0.10                          # members with an ion that must be absent, and members that may look like an M+2 peak: one of ten may be mixed
 M1 = (0.8, 1.2)                        # median of measured / calculated M+1 over the members
 MAIN, UNEXPLAINED = 0.1, 0.4           # main tracks; share of their intensity that the structure may leave open
 FOREIGN = 0.5                          # a main ion that so many spectra of a known class show, and that the structure does not explain
@@ -44,6 +53,15 @@ DOES_NOT_PROVE = ["which isomer it is: positions of the chains, of double bonds,
 
 def _t(result, reason, **numbers):
     return dict(result=result, reason=reason, **packs.rounded(numbers))
+
+
+def shifted(r):
+    """Are the MS/MS masses of this series known to be off? Then no fragment speaks for or against a formula."""
+    return (r.series.get("ms2_masses") or {}).get("status") == "shifted"
+
+
+def _off(readings):
+    return "the MS/MS masses of %s are off (median %s ppm), so fragments say nothing here" % (", ".join(r.series["id"] for r in readings if shifted(r)), "/".join(str(r.series["ms2_masses"]["median_ppm"]) for r in readings if shifted(r)))
 
 
 def _members_of(x):
@@ -92,18 +110,21 @@ def structure_test(x, readings):
     return _t("fail", "; ".join(bad[:3]), molecules=n, wrong=len(bad)) if bad else _t("pass", "a valid molecule for every member", molecules=n)
 
 
-def precursor_test(readings, shifted):
-    bad, numbers = [], []
+def precursor_test(readings, run_shift):
+    bad, unsure, numbers = [], [], []
     for r in readings:
         if r.added is None:
             bad.append(f"{r.series['id']}: {r.form} is no ion of one molecule with one charge")
             continue
         ppm = np.array([(m["precursor"] - m["calculated"]) / m["calculated"] * 1e6 for m in r.members])
-        lim = np.array([PPM[shifted][L.accuracy(m["accuracy"])] for m in r.members])
+        lim = np.array([PPM[run_shift][L.accuracy(m["accuracy"])] for m in r.members])
         ok = float((np.abs(ppm) <= lim).mean())
         numbers.append(dict(series=r.series["id"], median_ppm=float(np.median(ppm)), worst_ppm=float(ppm[np.abs(ppm).argmax()]), members_within=ok, limit_ppm=float(np.median(lim))))
         if ok < PRECURSOR_SHARE or abs(np.median(ppm)) > np.median(lim):
-            bad.append(f"{r.series['id']}: {ok:.0%} of the members agree, median error {np.median(ppm):.1f} ppm")
+            more = abs(r.series["ms2_masses"]["median_ppm"]) if shifted(r) else 0.0          # a run whose fragments are off can have a precursor that is off as much
+            (unsure if more and (np.abs(ppm) <= lim + more).mean() >= PRECURSOR_SHARE else bad).append(f"{r.series['id']}: {ok:.0%} of the members agree, median error {np.median(ppm):.1f} ppm")
+    if not bad and unsure:
+        return _t("not testable", "; ".join(unsure) + ", within the measured error of these runs", series=numbers)
     return _t("fail", "; ".join(bad), series=numbers) if bad else _t("pass", "the members have the calculated m/z", series=numbers)
 
 
@@ -158,15 +179,20 @@ def isotope_test(x, readings):
 
 
 def diagnostic_test(x, by, pieces, background):
-    """Every diagnostic ion must come from the structure and be seen; at least two of them must say something."""
-    rows, bad = [], []
+    """Every diagnostic ion must come from the structure and be seen; at least two of them must say something. In a series whose masses are off only the first can be asked."""
+    rows, bad, unsure = [], [], False
     for i in x["diagnostic"]:
         r = by[i["series"]]
         s = I.seen(r, i)
         fixed, chains = r.ion_formula(i)
-        why = []
-        if not pieces.explains(fixed, chains, r.charge):
-            why.append("is no piece of the structure")
+        why = [] if pieces.explains(fixed, chains, r.charge) else ["is no piece of the structure"]
+        if shifted(r):
+            rows.append(dict(id=i["id"], passes=not why, counts=False, why="; ".join(why) or "the masses of this series are off", seen_in=s["share"], error_mda=None if s["error"] is None else s["error"] * 1000,
+                             error_low_mda=None, error_high_mda=None, intensity=s["intensity"], share_over_classes=None))
+            unsure = True
+            if why:
+                bad.append(f"{i['id']} " + ", ".join(why))
+            continue
         if s["share"] < L.SHARE_OF_MEMBERS or s["members"] < L.LEAST_MEMBERS:
             why.append(f"is seen in {s['members']} of {s['of']} members only")
         elif abs(s["error"]) > s["limit"]:
@@ -190,6 +216,8 @@ def diagnostic_test(x, by, pieces, background):
         return _t("fail", "; ".join(bad), counting=n, ions=rows)
     if background is None:
         return _t("not testable", "without the background nobody knows whether these ions are common", counting=n, ions=rows)
+    if n < COUNTING and unsure:
+        return _t("not testable", _off(by.values()), counting=n, ions=rows)
     if n < COUNTING:
         return _t("fail", f"{n} of them say something about the class, {COUNTING} are needed", counting=n, ions=rows)
     return _t("pass", f"{n} diagnostic ions count", counting=n, ions=rows)
@@ -200,7 +228,7 @@ def chain_test(x, readings, pieces):
     if not x["chain_ions"]:
         need = x["level"] in ("L3-SC", "L3-SP") and len(x["chains"]) > 1
         return _t("fail" if need else "not testable", "no chain ion is given" + (", but the level claims the chains" if need else ""))
-    bad, numbers = [], []
+    bad, numbers, unsure = [], [], False
     for i in x["chain_ions"]:
         r = next(q for q in readings if q.series["id"] == i["series"])
         if not pieces.explains(*r.ion_formula(i), r.charge):
@@ -208,7 +236,9 @@ def chain_test(x, readings, pieces):
     best = None
     for r in readings:
         own = [i for i in x["chain_ions"] if i["series"] == r.series["id"]]
-        if own:
+        if own and shifted(r):
+            unsure = True
+        elif own:
             true = I.composition_share(r, own)
             chance = [I.composition_share(r, own, d) for d in I.DISPLACED]
             numbers.append(dict(series=r.series["id"], explained=true, by_chance=float(np.mean(chance)), by_chance_highest=max(chance)))
@@ -216,11 +246,14 @@ def chain_test(x, readings, pieces):
             best = bool(best) or ok
     for c in x["chains"]:
         if c["type"] in P.ETHER:
-            s = [I.seen(r, i, least=L.CHAIN_PEAK)["share"] for r in readings for i in x["chain_ions"] if i["series"] == r.series["id"] and i["chains"] == [c["id"]]]
-            if not s or max(s) < CHAIN_SHARE:
+            q = [(r, i) for r in readings for i in x["chain_ions"] if i["series"] == r.series["id"] and i["chains"] == [c["id"]]]
+            s = [I.seen(r, i, least=L.CHAIN_PEAK)["share"] for r, i in q if not shifted(r)]
+            if not q or (s and max(s) < CHAIN_SHARE):
                 bad.append(f"the ether chain {c['id']} has no ion of its own in half of the members")
     if bad:
         return _t("fail", "; ".join(bad), series=numbers)
+    if not best and unsure:
+        return _t("not testable", _off(readings), series=numbers)
     if not best:
         need = x["level"] in ("L3-SC", "L3-SP") or any(c["type"] in P.ETHER for c in x["chains"])
         return _t("fail" if need else "not testable", "the chain ions do not explain the composition of half of the members, or do so at displaced masses too" + ("" if need else "; the level claims no chains"), series=numbers)
@@ -242,17 +275,23 @@ def absent_test(x, by):
         can = inside >= L.LEAST_MEMBERS
         tested += can
         rows.append(dict(id=i["id"], seen_in=s["share"], members_that_could_show_it=inside))
-        if s["share"] > ABSENT:
+        if shifted(r):
+            tested -= can
+        elif s["share"] > ABSENT:
             bad.append(f"{i['id']} is seen in {s['members']} of {s['of']} members")
     if bad:
         return _t("fail", "; ".join(bad), ions=rows)
-    return _t("pass", "the ions are absent", ions=rows) if tested else _t("not testable", "the spectra do not reach these masses", ions=rows)
+    return _t("pass", "the ions are absent", ions=rows) if tested else _t("not testable", "the spectra do not reach these masses, or their masses are off", ions=rows)
 
 
 def contradiction_test(readings, pieces, background):
     """Main ions that the structure does not explain, and ions that a known class shows instead."""
     bad, numbers = [], []
+    if all(shifted(r) for r in readings):
+        return _t("not testable", _off(readings), series=numbers)
     for r in readings:
+        if shifted(r):
+            continue
         t = I.explain_tracks(r, pieces, MAIN)
         total, left = sum(q[3] for q in t), [q for q in t if not q[4]]
         share = sum(q[3] for q in left) / total if total else 0.0
@@ -269,17 +308,20 @@ def contradiction_test(readings, pieces, background):
     return _t("fail", "; ".join(bad), series=numbers) if bad else _t("pass", "the structure explains the main ions", series=numbers)
 
 
-def decoy_test(x, by):
-    """The same proposal with every fragment mass displaced must fail."""
-    n = []
+def decoy_test(x, by, counting=()):
+    """The same proposal with every fragment mass displaced must fail. counting: the one ion of a proposal that rests on one; it must not be found at any displaced mass."""
+    n, least = [], 1 if counting else COUNTING
+    asked = [i for i in x["diagnostic"] if not shifted(by[i["series"]]) and (not counting or i["id"] in counting)]
+    if not asked:
+        return _t("not testable", _off(by.values()))
     for d in I.DISPLACED:
         k = 0
-        for i in x["diagnostic"]:
+        for i in asked:
             s = I.seen(by[i["series"]], i, d)
             k += s["share"] >= L.SHARE_OF_MEMBERS and s["members"] >= L.LEAST_MEMBERS and abs(s["error"]) <= s["limit"] and not I.is_small(i)
         n.append(k)
     worst = max(n)
-    return _t("fail" if worst >= COUNTING else "pass", "at displaced masses %d diagnostic ions are found at most" % worst, found_at_displaced_masses=n)
+    return _t("fail" if worst >= least else "pass", "at displaced masses %d diagnostic ions are found at most" % worst, found_at_displaced_masses=n)
 
 
 def retention_test(readings):
@@ -296,9 +338,21 @@ def retention_test(readings):
               runs=n, runs_with_double_bonds=with_db, longer_is_later=longer, unsaturated_is_earlier=earlier)
 
 
+def isotope_partner_test(readings):
+    """Are members M+2 peaks of other compounds? Two 13C (2.0067) then look like one H2 (2.0157), 9 mDa apart: within the limits of a time of flight instrument at m/z 600 and more."""
+    q = [m.get("two_below") for r in readings for m in r.series["members"]]
+    if not q or any(m is None for m in q):
+        return _t("not testable", "the pack does not say whether an ion lies two mass units below")
+    s = float(np.mean([m["looks_like_m2"] >= L.TWO_BELOW * m["spectra"] for m in q]))
+    text = f"{s:.0%} of the members have, at the same time, an ion two 13C below that is at least twice as tall"
+    return _t("fail" if s >= L.OFF - 1e-9 else "pass" if s <= ABSENT else "not testable", text, share=s, members=len(q))
+
+
 def level_test(x, tests):
     if x["level"] in ("L4", "L5"):
         return _t("pass", "the level claims no structure")
+    if x["level"] in ("L3-SP", "L3-SC") and len(x["chains"]) > 1 and tests["chain ions"]["result"] == "not testable":
+        return _t("not testable", "the chain ions could not be tested")
     if x["level"] in ("L3-SP", "L3-SC") and len(x["chains"]) > 1 and tests["chain ions"]["result"] != "pass":
         return _t("fail", x["level"] + " claims the chains; the evidence allows L3-SI or L3-CP")
     if x["level"] == "L3-SP" or (not x["structure"].get("smiles") and x["level"] != "L3-CP"):
@@ -306,7 +360,7 @@ def level_test(x, tests):
     return _t("pass", "the evidence allows " + x["level"])
 
 
-# ------------------------------------------------------------------ is it new?
+# ------------------------------------------------------------------ does a table know it? (Whatever it says, it does not say that a class is new.)
 class Classes:
     """The table of known classes with their cores and signatures."""
 
@@ -342,7 +396,7 @@ def novelty(x, by, classes, hidden=()):
         rivals.append(dict(name=c["name"], told_apart_by=told))
     known = [n for n in same if n not in hidden]
     open_ = [r["name"] for r in rivals if not r["told_apart_by"]]
-    status = "known" if known else "not told apart from a known class" if open_ else "hidden class" if blind else "not in the table"
+    status = "known" if known else "not told apart from a known class" if open_ else "hidden class" if blind else NO_MATCH
     return dict(status=status, same_structure=known + blind, same_formula=rivals)
 
 
@@ -381,8 +435,11 @@ def verify(p, pack, checksum, classes, background=None, hidden=()):
     tests["diagnostic ions"] = diagnostic_test(x, by, pieces, background)
     tests["chain ions"] = chain_test(x, readings, pieces)
     tests["absent ions"] = absent_test(x, by)
+    tests[ISOTOPE] = isotope_partner_test(readings)
     tests["contradictions"] = contradiction_test(readings, pieces, background)
-    tests["decoy"] = decoy_test(x, by)
+    counting = [i["id"] for i in tests["diagnostic ions"]["ions"] if i["counts"]]
+    one = len(counting) == 1 and tests["diagnostic ions"]["result"] == "fail" and all(i["passes"] for i in tests["diagnostic ions"]["ions"])
+    tests["decoy"] = decoy_test(x, by, counting if one else ())
     tests["retention"] = retention_test(readings)
     tests["level"] = level_test(x, tests)
     if x["level"] in ("L4", "L5"):
@@ -391,8 +448,17 @@ def verify(p, pack, checksum, classes, background=None, hidden=()):
     if x["level"] in ("L4", "L5") and tests["structure"]["result"] == "not testable":
         tests["structure"]["reason"] = "the level claims no structure"
     failed = [k for k, t in tests.items() if t["result"] == "fail"]
-    missing = [k for k in NEEDED if tests[k]["result"] == "not testable"]          # so L4 and L5 end as "open" at best: they claim no class, and a wrong class must not pass by claiming less
-    out.update(verdict="fail" if failed else "open" if missing else "pass", failed=failed, missing=missing, level=x["level"], tests=tests, novelty=novelty(x, by, classes, hidden),
+    unmeasured = any(np.mean([m["accuracy"] == "Orbitrap" for m in r.members]) < 0.5 and (r.series.get("ms2_masses") or {}).get("status", "not measured") == "not measured" for r in readings)
+    missing = [k for k in NEEDED + ((ISOTOPE,) if unmeasured else ()) if tests[k]["result"] == "not testable"]          # so L4 and L5 end as "open" at best: they claim no class, and a wrong class must not pass by claiming less
+    if failed == ["diagnostic ions"] and one and tests["chain ions"]["result"] == "pass":
+        failed, verdict = [], "open" if missing else ONE_ION
+        tests["diagnostic ions"]["result"] = "one ion"
+    else:
+        verdict = "fail" if failed else "open" if missing else "pass" if p["outcome"] == "proposal" else ONE_ION
+    read = READ.get("shifted" if verdict == "open" and any(map(shifted, readings)) else verdict)
+    if read:
+        out["a_person_must_read"] = read
+    out.update(verdict=verdict, failed=failed, missing=missing, level=x["level"], tests=tests, novelty=novelty(x, by, classes, hidden),
                other_formulas=other_formulas(x, by), series_not_covered=sorted(set(series) - set(entries)), does_not_prove=DOES_NOT_PROVE)
     return out
 
@@ -409,7 +475,7 @@ def other_formulas(x, by):
 
 def short(v):
     """The answer without reasons, numbers and names."""
-    out = {k: v[k] for k in ("schema", "pack_id", "outcome", "verdict") if k in v}
+    out = {k: v[k] for k in ("schema", "pack_id", "outcome", "verdict", "a_person_must_read") if k in v}
     if "tests" in v:
         out["tests"] = {k: t["result"] for k, t in v["tests"].items()}
     return out
@@ -429,16 +495,22 @@ def main(argv=None):
     text = files.read_text(a.pack)
     pack, classes = files.read_json(a.pack), Classes(a.classes)
     background = B.read(a.background, {B.relatives(h) for h in hidden}) if a.background else None
-    wrong = 0
+    wrong, reading = 0, []
     for f in a.proposals:
-        v = verify(files.read_json(f), pack, packs.checksum(text), classes, background, hidden)
-        wrong += v["verdict"] in ("fail", "open")
+        p = files.read_json(f)
+        v = verify(p, pack, packs.checksum(text), classes, background, hidden)
+        wrong += v["verdict"] not in ("pass", "abstention")
         print(os.path.basename(f), v["verdict"], "" if a.short else "| " + v.get("novelty", {}).get("status", ""))
         for k, t in v.get("tests", {}).items():
             print("   %-16s %-12s %s" % (k, t["result"], "" if a.short else t["reason"]))
+        if "a_person_must_read" in v:
+            print("   READ:", v["a_person_must_read"])
+            reading.append(dict(file=os.path.basename(f), verdict=v["verdict"], class_name=p["proposal"]["class_name"], why=v["a_person_must_read"]))
         if a.out:
             os.makedirs(a.out, exist_ok=True)
             files.write_text(packs.json.dumps(short(v) if a.short else v, ensure_ascii=False, indent=1) + "\n", os.path.join(a.out, os.path.splitext(os.path.basename(f))[0] + ".verified.json"))
+    if a.out:
+        files.write_tsv(reading, ["file", "verdict", "class_name", "why"], os.path.join(a.out, "reading_list.tsv"))
     return 2 if wrong else 0
 
 
